@@ -71,6 +71,7 @@ from qat.experimental.dialect.q1_cf.transforms.linearise_q1_cf import LineariseQ
 from qat.experimental.dialect.q1_scf.transforms.lower_scf import LowerScfToQ1ScfPass
 from qat.experimental.dialect.q1_scf.transforms.lower_to_cf import LowerQ1ScfToQ1CfPass
 from qat.experimental.dialect.q1_sequence.ir.ops import SequenceOp
+from qat.experimental.passes.invariant import InvariantPassPipeline
 from qat.experimental.passes.pass_ordering import OrderedPass, OrderedPassPipeline
 from qat.experimental.system_data.canonical.schema import CanonicalSystemData
 from qat.experimental.system_data.hardware.qblox import (
@@ -622,9 +623,30 @@ class BoundDeadFrameEliminationPass(OrderedPass, ModulePass):
                 Rewriter.erase_op(frame)
 
 
+@dataclass(frozen=True)
+class _Q1AllocationPolicy:
+    """Configure allocation activation at pipeline composition using the Q1 verifier.
+
+    Pulse lowering may introduce unallocated Q1 values, so checks start only after
+    successful register allocation. The policy delegates the SSA allocation predicate and
+    checked-stage diagnostics rather than duplicating them in the runner.
+    """
+
+    initially_active = False
+
+    def is_established_by(self, pass_: ModulePass) -> bool:
+        """Recognise successful allocation as the start of the required invariant."""
+        return isinstance(pass_, LinearScanRegisterAllocationPass)
+
+    def verify(self, ctx: Context, op: ModuleOp, checked_stage: str | None) -> None:
+        """Run VerifyQ1AllocationPass, naming checked_stage in allocation failures."""
+        VerifyQ1AllocationPass(checked_stage=checked_stage).apply(ctx, op)
+
+
 def create_qblox_configured_q1_pipeline(
     canonical_data: CanonicalSystemData,
     target_data: QbloxTargetDescription = DEFAULT_QBLOX_TARGET,
+    enforce_allocation_invariants: bool = False,
 ) -> PassPipeline:
     """Create the Pulse-to-emission-ready configured Qblox Q1 conversion pipeline.
 
@@ -643,12 +665,24 @@ def create_qblox_configured_q1_pipeline(
     index-to-Q1-register bridging casts identity casts, and before register allocation,
     which requires the module to be free of ``builtin.unrealized_conversion_cast``.
 
+    When ``enforce_allocation_invariants`` is true, the pipeline checks the allocator's
+    successful output and every later successful output using
+    :class:`VerifyQ1AllocationPass`. This includes an additional allocation check after
+    the final Qblox pre-emission verifier. The opt-in affects only the returned pipeline.
+    Default callers retain the explicit checkpoints, and the separate Qblox emission
+    gate is unchanged in both modes.
+
     :param canonical_data: Canonical hardware data used for physical binding.
     :param target_data: Qblox limits used by Q1 lowering and final verification.
-    :returns: Ordered pipeline ending in strict Qblox pre-emission verification.
+    :param enforce_allocation_invariants: Select runner-owned successful-output
+        verification instead of the three scheduled allocation checkpoints.
+    :returns: An ordered pipeline ending in Qblox pre-emission verification. The
+        default is an :class:`~qat.experimental.passes.pass_ordering.OrderedPassPipeline`.
+        Opting in returns an
+        :class:`~qat.experimental.passes.invariant.InvariantPassPipeline`.
     """
 
-    return OrderedPassPipeline(
+    pipeline = OrderedPassPipeline(
         (
             Q1OutliningPass(target_data=target_data),
             QbloxHardwareBindingPass(canonical_data, target_data=target_data),
@@ -671,3 +705,13 @@ def create_qblox_configured_q1_pipeline(
             QbloxPreEmissionVerificationPass(target_data=target_data),
         )
     )
+    if enforce_allocation_invariants:
+        return InvariantPassPipeline(
+            tuple(
+                pass_
+                for pass_ in pipeline.passes
+                if not isinstance(pass_, VerifyQ1AllocationPass)
+            ),
+            invariant=_Q1AllocationPolicy(),
+        )
+    return pipeline

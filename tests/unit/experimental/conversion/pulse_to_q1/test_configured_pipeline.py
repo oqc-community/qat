@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # Copyright (c) 2026 Oxford Quantum Circuits Ltd
 from collections import defaultdict
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
 import pytest
 from frozendict import frozendict
@@ -17,6 +17,7 @@ from xdsl.dialects.builtin import (
 )
 from xdsl.ir import Block, Region
 from xdsl.irdl import IRDLOperation, irdl_op_definition, result_def
+from xdsl.passes import ModulePass
 from xdsl.utils.exceptions import PassFailedException, VerifyException
 
 from qat.experimental.backend.qblox.pre_emission_verification import (
@@ -99,6 +100,7 @@ from qat.experimental.dialect.q1_sequence.ir.attrs import (
     make_weight,
 )
 from qat.experimental.dialect.q1_sequence.ir.ops import SequenceOp
+from qat.experimental.passes.invariant import InvariantPassPipeline
 from qat.experimental.passes.pass_ordering import OrderedPassPipeline
 from qat.experimental.system_data.canonical.schema import CanonicalSystemData
 from qat.experimental.system_data.hardware.qblox import DEFAULT_QBLOX_TARGET
@@ -254,17 +256,39 @@ def test_square_validation_is_independent_of_bound_q1_core_clock():
     )
 
 
-def test_pipeline_lowers_normalized_pulse_to_configured_flat_q1():
+@pytest.mark.parametrize("enforce_allocation_invariants", [False, True])
+def test_pipeline_lowers_normalized_pulse_to_configured_flat_q1(
+    mocker, enforce_allocation_invariants
+):
     frequency, frame = _frame()
     duration = ConstantOp(TimeAttr(8e3))
     wait = WaitOp(frame, duration)
     module = _pulse_module(frequency, frame, duration, wait)
 
-    _configured_pipeline(_canonical_data()).apply(Context(), module)
+    original_verify = VerifyQ1AllocationPass.apply
+    checked_stages = []
+
+    def record_check(self, ctx, module):
+        checked_stages.append(self.checked_stage)
+        original_verify(self, ctx, module)
+
+    mocker.patch.object(
+        VerifyQ1AllocationPass, "apply", autospec=True, side_effect=record_check
+    )
+    pipeline = create_qblox_configured_q1_pipeline(
+        _canonical_data(), enforce_allocation_invariants=enforce_allocation_invariants
+    )
+    pipeline.apply(Context(), module)
 
     sequence = _assert_emission_ready(module)
     assert sequence.channel_id.data == "port_0"
     assert not any(isinstance(op, CreateFrameOp) for op in sequence.walk())
+    assert checked_stages == [
+        LinearScanRegisterAllocationPass.name,
+        LowerQ1ScfToQ1CfPass.name,
+        LineariseQ1CfToQ1Pass.name,
+        *([QbloxPreEmissionVerificationPass.name] if enforce_allocation_invariants else []),
+    ]
 
 
 @pytest.mark.parametrize(
@@ -322,7 +346,10 @@ def test_allocation_failure_names_checked_stage(
     )
 
 
-def test_pipeline_preserves_timing_instruction_through_control_flow_lowering():
+@pytest.mark.parametrize("enforce_allocation_invariants", [False, True])
+def test_pipeline_preserves_timing_instruction_through_control_flow_lowering(
+    enforce_allocation_invariants,
+):
     frequency, frame = _frame()
     amplitude = ConstantOp(AmplitudeAttr(0.25))
     duration = ConstantOp(TimeAttr(8e3))
@@ -331,7 +358,9 @@ def test_pipeline_preserves_timing_instruction_through_control_flow_lowering():
     stop = StopContinuousWaveformOp(wait)
     module = _pulse_module(frequency, frame, amplitude, duration, start, wait, stop)
 
-    _configured_pipeline(_canonical_data()).apply(Context(), module)
+    create_qblox_configured_q1_pipeline(
+        _canonical_data(), enforce_allocation_invariants=enforce_allocation_invariants
+    ).apply(Context(), module)
 
     sequence = _assert_emission_ready(module)
     timing = [
@@ -342,6 +371,98 @@ def test_pipeline_preserves_timing_instruction_through_control_flow_lowering():
     # Prologue latch, the start offset latched by the wait, then the stop offset latched
     # before the sequence ends.
     assert timing == [4, "offset", 8, "offset", 4]
+
+
+@pytest.mark.parametrize(
+    "checked_pass",
+    [LinearScanRegisterAllocationPass, LowerQ1ScfToQ1CfPass, LineariseQ1CfToQ1Pass],
+)
+@pytest.mark.parametrize(
+    ("register_type", "issue"),
+    [
+        (IntRegisterType.unallocated(), "an unallocated Q1 register"),
+        (IntRegisterType.infinite_register(42), "a virtual Q1 register (inf_gpr_42)"),
+    ],
+)
+def test_opt_in_runner_reports_allocation_failure_before_next_consumer(
+    mocker, checked_pass, register_type, issue
+):
+    frequency, frame = _frame()
+    duration = ConstantOp(TimeAttr(8e3))
+    module = _pulse_module(frequency, frame, duration, WaitOp(frame, duration))
+    original_apply = checked_pass.apply
+
+    def introduce_invalid_register(self, ctx, module):
+        original_apply(self, ctx, module)
+        [sequence] = [op for op in module.walk() if isinstance(op, SequenceOp)]
+        sequence.body.blocks[0].add_op(MoveImmRdOp(SU32Imm(0), register_type))
+
+    mocker.patch.object(
+        checked_pass, "apply", autospec=True, side_effect=introduce_invalid_register
+    )
+    pipeline = create_qblox_configured_q1_pipeline(
+        _canonical_data(), enforce_allocation_invariants=True
+    )
+    assert isinstance(pipeline, InvariantPassPipeline)
+    assert not any(isinstance(p, VerifyQ1AllocationPass) for p in pipeline.passes)
+    checked_index = next(
+        index
+        for index, pass_ in enumerate(pipeline.passes)
+        if isinstance(pass_, checked_pass)
+    )
+    observed_outputs = []
+    pipeline = replace(
+        pipeline,
+        callback=lambda previous, *_: observed_outputs.append(previous.name),
+    )
+
+    with pytest.raises(PassFailedException) as caught:
+        pipeline.apply(Context(), module)
+
+    assert observed_outputs == [pass_.name for pass_ in pipeline.passes[:checked_index]]
+    assert str(caught.value) == (
+        f"Register allocation verification failed after pass {checked_pass.name!r}. "
+        "Found 1 issue(s):\n"
+        f"Sequence 'port_0': result 0 of operation {MoveImmRdOp.name!r} is {issue}."
+    )
+
+
+@dataclass(frozen=True)
+class _IntroduceQ1RegisterPass(ModulePass):
+    name = "test-introduce-q1-register"
+    register_type: IntRegisterType
+
+    def apply(self, ctx: Context, module: ModuleOp) -> None:
+        [sequence] = [op for op in module.walk() if isinstance(op, SequenceOp)]
+        sequence.body.blocks[0].add_op(MoveImmRdOp(SU32Imm(0), self.register_type))
+
+
+def test_opt_in_runner_checks_new_pass_without_an_explicit_checkpoint():
+    frequency, frame = _frame()
+    duration = ConstantOp(TimeAttr(8e3))
+    module = _pulse_module(frequency, frame, duration, WaitOp(frame, duration))
+    pipeline = create_qblox_configured_q1_pipeline(
+        _canonical_data(), enforce_allocation_invariants=True
+    )
+    allocation_index = next(
+        index
+        for index, pass_ in enumerate(pipeline.passes)
+        if isinstance(pass_, LinearScanRegisterAllocationPass)
+    )
+    pipeline = replace(
+        pipeline,
+        passes=(
+            *pipeline.passes[: allocation_index + 1],
+            _IntroduceQ1RegisterPass(IntRegisterType.unallocated()),
+            *pipeline.passes[allocation_index + 1 :],
+        ),
+    )
+
+    with pytest.raises(
+        PassFailedException,
+        match=f"after pass {_IntroduceQ1RegisterPass.name!r}",
+    ):
+        pipeline.apply(Context(), module)
 
 
 def _square_pulse_body(frame: CreateFrameOp) -> list:
@@ -368,7 +489,10 @@ def _phase_shift_body(frame: CreateFrameOp) -> list:
         pytest.param(_phase_shift_body, ["set_ph_delta", "upd_param"], id="phase_shift"),
     ],
 )
-def test_pipeline_latches_pending_parameters_at_end_of_shot_loop(body, expected):
+@pytest.mark.parametrize("enforce_allocation_invariants", [False, True])
+def test_pipeline_latches_pending_parameters_at_end_of_shot_loop(
+    body, expected, enforce_allocation_invariants
+):
     """A shot ending in a parameter update latches it before looping back to ``wait_sync``,
     and the loop body still opens with the shot-synchronisation prologue."""
     frequency, frame = _frame()
@@ -383,8 +507,15 @@ def test_pipeline_latches_pending_parameters_at_end_of_shot_loop(body, expected)
         Block([*body(frame), scf.YieldOp()], arg_types=[IndexType()]),
     )
     module = _pulse_module(frequency, frame, lower, upper, step, loop)
+    reference = module.clone()
 
-    _configured_pipeline(_canonical_data()).apply(Context(), module)
+    create_qblox_configured_q1_pipeline(
+        _canonical_data(), enforce_allocation_invariants=enforce_allocation_invariants
+    ).apply(Context(), module)
+
+    if enforce_allocation_invariants:
+        _configured_pipeline(_canonical_data()).apply(Context(), reference)
+        assert module.is_structurally_equivalent(reference)
 
     ops = list(_assert_emission_ready(module).body.block.ops)
     [label] = [index for index, op in enumerate(ops) if isinstance(op, LabelOp)]

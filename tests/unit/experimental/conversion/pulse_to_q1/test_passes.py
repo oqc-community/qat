@@ -266,10 +266,17 @@ def test_configured_q1_pipeline_has_defensive_pass_order():
     ]
 
 
-def test_configured_q1_pipeline_threads_the_supplied_target_through_its_passes():
+@pytest.mark.parametrize("enforce_allocation_invariants", [False, True])
+def test_configured_q1_pipeline_threads_the_supplied_target_through_its_passes(
+    enforce_allocation_invariants,
+):
     target_data = replace(DEFAULT_QBLOX_TARGET, max_module_slot=30)
 
-    pipeline = create_qblox_configured_q1_pipeline(_canonical_data(), target_data)
+    pipeline = create_qblox_configured_q1_pipeline(
+        _canonical_data(),
+        target_data,
+        enforce_allocation_invariants,
+    )
 
     threaded = [
         pass_
