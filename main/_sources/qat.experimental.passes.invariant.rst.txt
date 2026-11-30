@@ -1,0 +1,7 @@
+qat.experimental.passes.invariant module
+========================================
+
+.. automodule:: qat.experimental.passes.invariant
+   :members:
+   :show-inheritance:
+   :undoc-members:
