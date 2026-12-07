@@ -41,6 +41,7 @@ from qat.core.metrics_base import MetricsManager
 from qat.core.pass_base import PassManager
 from qat.core.result_base import ResultManager
 from qat.executables import Executable
+from qat.ir.instructions import Assign
 from qat.purr.backends.utilities import evaluate_shape
 from qat.purr.compiler.builders import InstructionBuilder
 from qat.purr.compiler.devices import PulseChannel, PulseShapeType
@@ -1205,7 +1206,8 @@ class QbloxBackend1(AbstractQbloxBackend):
             dinjectors.revert()
 
         acquires = binding_result.acquire_data_map
-        assigns = triage_result.assigns
+        # The Executable holds pydantic Assigns, so convert the legacy ones.
+        assigns = [Assign._from_legacy(assign) for assign in triage_result.assigns]
         return_vars = set(next(iter(triage_result.returns)).variables)
         shots = (
             sum((repeat.repeat_count for repeat in triage_result.repeats), 0)
@@ -1277,7 +1279,8 @@ class QbloxBackend2(AbstractQbloxBackend):
             dinjectors.revert()
 
         acquires = binding_result.acquire_data_map
-        assigns = triage_result.assigns
+        # The Executable holds pydantic Assigns, so convert the legacy ones.
+        assigns = [Assign._from_legacy(assign) for assign in triage_result.assigns]
         return_vars = set(next(iter(triage_result.returns)).variables)
         shots = (
             sum((repeat.repeat_count for repeat in triage_result.repeats), 0)

@@ -36,6 +36,7 @@ from qat.backend.qblox.target_data import CONTROL_SEQUENCER_DATA, Q1ASM_DATA, TA
 from qat.backend.qblox.visualisation import plot_program
 from qat.core.metrics_base import MetricsManager
 from qat.core.result_base import ResultManager
+from qat.ir.instructions import Assign as IRAssign
 from qat.pipelines.purr.qblox.compile import (
     backend_pipeline1,
     backend_pipeline2,
@@ -1558,3 +1559,21 @@ def test_shared_lo_conflict_fails_compilation(copied_qblox_model, backend_type):
 
     with pytest.raises(ValueError, match="can only have one frequency"):
         do_emit(model, backend_type, builder)
+
+
+@pytest.mark.parametrize("qblox_model", [None], indirect=True)
+@pytest.mark.parametrize("backend_type", [QbloxBackend1, QbloxBackend2])
+def test_emit_converts_legacy_assigns(qblox_model, backend_type):
+    """The Executable gets a pydantic Assign for each legacy Assign, in program order."""
+    builder = get_builder(qblox_model)
+    for index in range(2):
+        builder.measure_single_shot_z(
+            qblox_model.get_qubit(index), output_variable=f"c[{index}]"
+        )
+    builder.assign("c", [Variable("c[1]"), Variable("c[0]")])
+    builder.returns(["c"])
+
+    executable = do_emit(qblox_model, backend_type, builder)
+
+    assert executable.assigns == [IRAssign(name="c", value=["c[1]", "c[0]"])]
+    assert executable.returns == {"c"}
