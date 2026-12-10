@@ -16,12 +16,14 @@ Levels
 Each default operation has a ``kind`` of ``"native"``, ``"gate"`` or ``"primitive"``;
 none is ``"composite"``.
 
-- **native:** ``SX``, ``X``, ``ecr_<t>``, ``rz``, ``measure``, ``reset``, ``delay``,
-  ``id`` and ``initiate``. They play pulses or call primitives only.
+- **native:** ``SX``, ``ecr_<t>``, ``rz``, ``measure``, ``reset``, ``delay``, ``id``
+  and ``initiate``, and ``X`` when the qubit plays X(π) as one ``X_pi``. They play
+  pulses or call primitives only.
 - **primitive:** ``X_pi_2``, ``X_pi``, ``zx_<t>`` on the control, the tones it plays
   (``zx_pi_4_tones_<control>``, on the target) and the reset methods.
-- **gate:** every other operation, ``rx``, ``ry`` and ``U`` included. They call gates
-  only, so they decompose into the native gates.
+- **gate:** every other operation, ``rx``, ``ry`` and ``U`` included, and ``X`` as
+  ``SX`` twice when the qubit does not play X(π) as one ``X_pi``. They call gates only, so
+  they decompose into the native gates.
 
 Overriding
 ----------
@@ -70,7 +72,6 @@ from qat.experimental.system_data.canonical.schema import (
     DelayOperationStepData,
     ErrorOperationStepData,
     OperationBinaryExprData,
-    OperationCapabilityPredicateData,
     OperationComparisonPredicateData,
     OperationData,
     OperationKind,
@@ -256,33 +257,17 @@ def _angle_is_close_to(
     )
 
 
-def _x_pi_variants(
-    has_x_pi: bool, before: tuple[Any, ...] = (), after: tuple[Any, ...] = ()
-) -> tuple[OperationVariantData, ...]:
-    """Variants that play X(π) between the steps ``before`` and ``after``.
+def _x_pi_steps(has_x_pi: bool) -> tuple[OperationReferenceStepData, ...]:
+    """Steps that play X(π): one ``X_pi`` pulse, or two ``X_pi_2`` pulses.
 
-    X(π) is one ``X_pi`` pulse on a qubit that has it calibrated and the ``direct_x_pi``
-    capability, and two ``X_pi_2`` pulses otherwise.
-
-    :param has_x_pi: Whether the qubit has a calibrated X(π) pulse.
-    :param before: Steps before the X(π).
-    :param after: Steps after the X(π).
+    :param has_x_pi: Whether the qubit plays X(π) as one calibrated ``X_pi`` pulse.
     """
     # Without a direct X(π), QuantumInstructionBuilder.X(π) plays U(π, −π/2, π/2):
     # rz(3π/2), X_pi_2, X_pi_2, rz(−π/2). The two X_pi_2 here differ from that only by a
     # global phase, so the rotation is the same.
-    x_pi_2 = OperationReferenceStepData(operation_id="X_pi_2")
-    x_pi = (
-        OperationVariantData(
-            when=OperationCapabilityPredicateData(capability="direct_x_pi"),
-            operation_steps=(
-                *before,
-                OperationReferenceStepData(operation_id="X_pi"),
-                *after,
-            ),
-        ),
-    )
-    return (*(x_pi if has_x_pi else ()), _unconditional(*before, x_pi_2, x_pi_2, *after))
+    if has_x_pi:
+        return (OperationReferenceStepData(operation_id="X_pi"),)
+    return (OperationReferenceStepData(operation_id="X_pi_2"),) * 2
 
 
 # ── Pulse primitives ──────────────────────────────────────────────────────────
@@ -491,17 +476,26 @@ def make_ry_gate() -> OperationData:
 
 # ── Named gate aliases ────────────────────────────────────────────────────────
 # Fixed-angle aliases matching the QASM2 qelib1.inc gate set. Most delegate to the
-# parameterized rotation gates above; X and SX play their pulses, so they are native.
+# parameterized rotation gates above. SX plays its pulse, so it is native; X is native
+# only when the qubit plays X(π) as one ``X_pi`` pulse.
 
 
 def make_x_gate(has_x_pi: bool = True) -> OperationData:
-    """Return the native X (Pauli-X) gate: one ``X_pi``, or two ``X_pi_2``.
+    """Return the X (Pauli-X) gate.
 
-    :param has_x_pi: Whether the qubit has a calibrated X(π) pulse. When ``False`` the
-        ``X_pi`` variant is omitted.
+    When the qubit plays X(π) as one ``X_pi``, ``X`` is native and plays it. Otherwise,
+    it is a gate that calls ``SX`` twice.
+
+    :param has_x_pi: Whether the qubit plays X(π) as one calibrated ``X_pi`` pulse.
     """
-    return OperationData(
-        id="X", kind="native", interface="public", variants=_x_pi_variants(has_x_pi)
+    if has_x_pi:
+        return _simple_operation(
+            "X", "native", "public", OperationReferenceStepData(operation_id="X_pi")
+        )
+    # Two SX differ from the legacy X(π) without a direct pulse only by a global phase;
+    # see _x_pi_steps.
+    return _simple_operation(
+        "X", "gate", "public", *(OperationReferenceStepData(operation_id="SX"),) * 2
     )
 
 
@@ -768,11 +762,6 @@ def make_zx_operation(
         PhaseShiftOperationStepData(mode_ref=mode_ref, phase=_PI) for mode_ref in tone_modes
     )
 
-    def _when_theta_is(value: Any) -> OperationComparisonPredicateData:
-        return OperationComparisonPredicateData(
-            op="isclose", left=_theta_ref, right=value, tolerance=_RADIAN_ISCLOSE_TOLERANCE
-        )
-
     return OperationData(
         id=f"zx_{target_qubit_id}",
         kind="primitive",
@@ -781,9 +770,11 @@ def make_zx_operation(
             OperationParameterData(name="theta", type_expr="float", units="radians"),
         ),
         variants=(
-            OperationVariantData(when=_when_theta_is(_PI_OVER_4), operation_steps=tones),
             OperationVariantData(
-                when=_when_theta_is(_NEG_PI_OVER_4),
+                when=_angle_is_close_to(_theta_ref, _PI_OVER_4), operation_steps=tones
+            ),
+            OperationVariantData(
+                when=_angle_is_close_to(_theta_ref, _NEG_PI_OVER_4),
                 operation_steps=(*phase_flips, *tones, *phase_flips),
             ),
             OperationVariantData(
@@ -811,27 +802,20 @@ def make_ecr_operation(target_qubit_id: str, has_x_pi: bool = True) -> Operation
     It calls the X(π) pulses directly, not the ``X`` gate, so it is native.
 
     :param target_qubit_id: Identifier of the target qubit (e.g. ``"q1"``).
-    :param has_x_pi: Whether the control has a calibrated X(π) pulse. When ``False`` the
-        ``X_pi`` variant is omitted.
+    :param has_x_pi: Whether the control plays X(π) as one calibrated ``X_pi`` pulse.
     """
-    return OperationData(
-        id=f"ecr_{target_qubit_id}",
-        kind="native",
-        interface="private",
-        variants=_x_pi_variants(
-            has_x_pi,
-            before=(
-                OperationReferenceStepData(
-                    operation_id=f"zx_{target_qubit_id}",
-                    arguments=(("theta", _PI_OVER_4),),
-                ),
-            ),
-            after=(
-                OperationReferenceStepData(
-                    operation_id=f"zx_{target_qubit_id}",
-                    arguments=(("theta", _NEG_PI_OVER_4),),
-                ),
-            ),
+    return _simple_operation(
+        f"ecr_{target_qubit_id}",
+        "native",
+        "private",
+        OperationReferenceStepData(
+            operation_id=f"zx_{target_qubit_id}",
+            arguments=(("theta", _PI_OVER_4),),
+        ),
+        *_x_pi_steps(has_x_pi),
+        OperationReferenceStepData(
+            operation_id=f"zx_{target_qubit_id}",
+            arguments=(("theta", _NEG_PI_OVER_4),),
         ),
     )
 
@@ -1409,9 +1393,9 @@ def make_default_operations(
         qubit (e.g. ``("q1", "q2")``). Generates ZX, ECR, and CNOT for each.
     :param control_qubit_ids: Identifiers of qubits that drive this qubit (i.e. this
         qubit is the target). Generates the ZX tones for each.
-    :param has_x_pi: Whether a calibrated X(π) pulse is available on the qubit.
-        Controls inclusion of ``X_pi`` and the variants of ``X`` and ``ecr_<t>`` that
-        play it.
+    :param has_x_pi: Whether the qubit plays X(π) as one calibrated ``X_pi`` pulse.
+        Controls inclusion of ``X_pi``, and whether ``X`` and ``ecr_<t>`` play it or two
+        ``X_pi_2``.
     :param reset_methods: Supported reset strategies (top-level canonical metadata).
     :param default_reset_method: Default reset method type selected from
         ``reset_methods``.

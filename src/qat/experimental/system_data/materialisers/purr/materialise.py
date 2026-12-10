@@ -66,7 +66,7 @@ from qat.experimental.system_data.materialisers.purr.materialisers.qubits import
     _build_qubits,
     _get_control_qubit_ids,
     _get_coupled_qubit_ids,
-    _has_x_pi_waveform,
+    _plays_x_pi,
 )
 from qat.experimental.system_data.materialisers.purr.materialisers.signal_paths import (
     _build_channels,
@@ -417,7 +417,7 @@ class PurrMaterialiserV010:
             qubit_id=qubit_payload.get("id"),
             coupled_qubit_ids=_get_coupled_qubit_ids(qubit_payload),
             control_qubit_ids=_get_control_qubit_ids(qubit_payload),
-            has_x_pi=_has_x_pi_waveform(qubit_payload),
+            has_x_pi=_plays_x_pi(qubit_payload),
             reset_methods=reset_methods,
             default_reset_method=default_reset_method,
             ddrop_delay_ps=ddrop_delay_ps,

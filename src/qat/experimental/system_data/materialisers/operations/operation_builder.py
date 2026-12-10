@@ -18,7 +18,7 @@ class AbstractOperationBuilder(ABC):
     :param qubit_id: Identifier of the qubit that will own these operations.
     :param coupled_qubit_ids: Identifiers of qubits this qubit drives.
     :param control_qubit_ids: Identifiers of qubits that drive this qubit.
-    :param has_x_pi: Whether a calibrated X(π) pulse is available.
+    :param has_x_pi: Whether the qubit plays X(π) as one calibrated ``X_pi`` pulse.
     """
 
     def __init__(

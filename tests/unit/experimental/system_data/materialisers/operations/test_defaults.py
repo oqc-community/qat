@@ -12,7 +12,6 @@ from qat.experimental.system_data.canonical.schema import (
     DelayOperationStepData,
     ErrorOperationStepData,
     OperationBinaryExprData,
-    OperationCapabilityPredicateData,
     OperationComparisonPredicateData,
     OperationData,
     OperationModeReferenceData,
@@ -95,6 +94,11 @@ _SINGLE_QUBIT_PUBLIC_IDS = frozenset(
 )
 _SINGLE_QUBIT_PRIVATE_IDS = frozenset({"X_pi_2", "X_pi", "passive_reset"})
 _SINGLE_QUBIT_ALL_IDS = _SINGLE_QUBIT_PUBLIC_IDS | _SINGLE_QUBIT_PRIVATE_IDS
+
+_PI_OVER_2 = OperationBinaryExprData(
+    op="div", left=OperationNamedConstantData(name="pi"), right=2
+)
+_NEG_PI_OVER_2 = OperationUnaryExprData(op="neg", operand=_PI_OVER_2)
 
 
 def _coupling_ids(target: str) -> frozenset[str]:
@@ -356,19 +360,19 @@ class TestRzGate:
 
 
 class TestXGate:
-    def test_plays_x_pi_with_direct_x_pi_else_two_x_pi_2(self):
-        """X is native: one X_pi where the qubit has the direct_x_pi capability, two X_pi_2
-        otherwise."""
-        x_pi, fallback = make_x_gate().variants
-        assert x_pi.when == OperationCapabilityPredicateData(capability="direct_x_pi")
-        assert [s.operation_id for s in x_pi.operation_steps] == ["X_pi"]
-        assert fallback.when is None
-        assert [s.operation_id for s in fallback.operation_steps] == ["X_pi_2", "X_pi_2"]
-
-    def test_without_x_pi_plays_two_x_pi_2(self):
-        (variant,) = make_x_gate(has_x_pi=False).variants
+    def test_plays_one_x_pi(self):
+        """X is native: one X_pi where the qubit plays it."""
+        (variant,) = make_x_gate().variants
         assert variant.when is None
-        assert [s.operation_id for s in variant.operation_steps] == ["X_pi_2", "X_pi_2"]
+        assert [s.operation_id for s in variant.operation_steps] == ["X_pi"]
+
+    def test_without_x_pi_is_a_gate_calling_sx_twice(self):
+        """Without a calibrated X_pi, X is a gate: it calls SX twice, not the pulses."""
+        op = make_x_gate(has_x_pi=False)
+        assert op.kind == "gate"
+        (variant,) = op.variants
+        assert variant.when is None
+        assert [s.operation_id for s in variant.operation_steps] == ["SX", "SX"]
 
 
 class TestSxGate:
@@ -483,6 +487,17 @@ class TestRyGate:
         for variant in op.variants[2:4]:
             assert isinstance(variant.when, OperationComparisonPredicateData)
             assert [s.operation_id for s in variant.operation_steps] == ["rz", "X", "rz"]
+
+    @pytest.mark.parametrize(
+        "index, pre_z, post_z",
+        [(2, _NEG_PI_OVER_2, _PI_OVER_2), (3, _PI_OVER_2, _NEG_PI_OVER_2)],
+        ids=["pi", "neg_pi"],
+    )
+    def test_pi_variants_wrap_x_in_z(self, op, index, pre_z, post_z):
+        """For θ ≈ π, ry is rz(−π/2) → X → rz(π/2); for θ ≈ −π, the mirror image."""
+        z_pre, _, z_post = op.variants[index].operation_steps
+        assert dict(z_pre.arguments) == {"theta": pre_z}
+        assert dict(z_post.arguments) == {"theta": post_z}
 
     def test_default_variant_delegates_to_u_with_zero_phi_lambda(self, op):
         """Verify that the ry fallback U variant uses phi=0 and lambda=0."""
@@ -780,13 +795,12 @@ class TestEcrOperation:
         return make_ecr_operation(target_qubit_id="q1")
 
     def test_plays_x_pi_between_the_zx_calls(self, op):
-        """ECR is native: ZX(π/4), one X_pi where the control has the direct_x_pi
-        capability, then ZX(−π/4)."""
+        """ECR is native: ZX(π/4), one X_pi where the control plays it, then ZX(−π/4)."""
         assert op.id == "ecr_q1"
         assert op.interface == "private"
-        x_pi, fallback = op.variants
-        assert x_pi.when == OperationCapabilityPredicateData(capability="direct_x_pi")
-        zx_fwd, x, zx_rev = x_pi.operation_steps
+        (variant,) = op.variants
+        assert variant.when is None
+        zx_fwd, x, zx_rev = variant.operation_steps
         assert (
             isinstance(zx_fwd, OperationReferenceStepData)
             and zx_fwd.operation_id == "zx_q1"
@@ -798,10 +812,6 @@ class TestEcrOperation:
             and zx_rev.operation_id == "zx_q1"
         )
         assert dict(zx_rev.arguments)["theta"].op == "neg"  # −π/4
-        assert fallback.when is None
-        assert [s.operation_id for s in fallback.operation_steps] == [
-            *("zx_q1", "X_pi_2", "X_pi_2", "zx_q1")
-        ]
 
     def test_without_x_pi_plays_two_x_pi_2(self):
         (variant,) = make_ecr_operation(target_qubit_id="q1", has_x_pi=False).variants
@@ -894,7 +904,7 @@ class TestDefaultOperationBuilder:
         assert len(op.variants[0].operation_steps) == 3  # drive + CR + CRC
 
     def test_make_x_propagates_has_x_pi_false(self, builder_no_x_pi):
-        """The builder passes has_x_pi=False to make_x_gate: two X_pi_2 only."""
+        """The builder passes has_x_pi=False to make_x_gate: SX twice."""
         assert builder_no_x_pi.make_x_gate() == make_x_gate(has_x_pi=False)
 
     def test_make_ecr_propagates_has_x_pi_false(self, builder_no_x_pi):
@@ -1419,7 +1429,7 @@ def test_two_x_pi_2_match_the_legacy_x_pi_up_to_global_phase():
     """Without a direct X(π), QuantumInstructionBuilder plays rz(3π/2), X_pi_2, X_pi_2,
     rz(−π/2).
 
-    The default X plays only the two X_pi_2; the rotation is the same.
+    The default X and ECR play only the two X_pi_2; the rotation is the same.
     """
 
     def rx(theta):

@@ -390,7 +390,9 @@ def test_build_operations_adds_topology_derived_operations_with_target_owned_crc
     assert "zx_pi_4_tones_q0" in target_operation_ids
 
 
-def test_build_operations_omits_x_pi_and_direct_x_pi_variants_when_uncalibrated():
+def test_build_operations_omits_x_pi_when_uncalibrated():
+    """Without a calibrated X(π) pulse there is no ``X_pi``, and ``X`` calls ``SX``
+    twice."""
     qubit_payload = {
         "id": "q0",
         "pulse_channels": {"drive": {"pulse_channel": {"id": "ch_q0_drive"}}},
@@ -398,21 +400,9 @@ def test_build_operations_omits_x_pi_and_direct_x_pi_variants_when_uncalibrated(
     }
 
     operations = _build_operations(qubit_payload)
-    operation_ids = {operation.id for operation in operations}
 
-    assert "X_pi" not in operation_ids
-
-    rotation_ops = [operation for operation in operations if operation.id in {"rx", "ry"}]
-    assert {operation.id for operation in rotation_ops} == {"rx", "ry"}
-
-    for operation in rotation_ops:
-        referenced_ids = {
-            step.operation_id
-            for variant in operation.variants
-            for step in variant.operation_steps
-            if hasattr(step, "operation_id")
-        }
-        assert "X_pi" not in referenced_ids
+    assert "X_pi" not in {operation.id for operation in operations}
+    assert _x_references(qubit_payload) == {"SX"}
 
 
 def test_build_operations_extracts_ddrop_delay_from_payload():
@@ -1532,3 +1522,63 @@ def test_purr_model_target_tones_use_their_own_channels():
         "Q0.cross_resonance": (cr.physical_channel.full_id(), 0.25),
         "Q0.cross_resonance_cancellation": (crc.physical_channel.full_id(), 0.75),
     }
+
+
+def _x_references(payload: dict) -> set[str]:
+    x = next(op for op in _build_operations(payload) if op.id == "X")
+    return {
+        step.operation_id
+        for variant in x.variants
+        for step in variant.operation_steps
+        if isinstance(step, OperationReferenceStepData)
+    }
+
+
+@pytest.mark.parametrize(
+    "has_waveform, direct_x_pi, plays_x_pi",
+    [(True, None, False), (True, False, False), (True, True, True), (False, True, False)],
+)
+def test_x_plays_x_pi_only_when_calibrated_and_direct_x_pi_is_set(
+    has_waveform, direct_x_pi, plays_x_pi
+):
+    """As in the legacy builders, X plays one ``X_pi`` pulse only when the qubit has a
+    calibrated X(π) pulse and its ``direct_x_pi`` flag is set; otherwise ``X`` calls ``SX``
+    twice and no ``X_pi`` operation is built."""
+    payload = {
+        "id": "q0",
+        "pulse_channels": {"drive": {"pulse_channel": {"id": "ch_q0_drive"}}},
+        "pulse_hw_x_pi_2": {"shape": "square", "width": 20e-9, "amp": 0.2},
+    }
+    if has_waveform:
+        payload["pulse_hw_x_pi"] = {"shape": "square", "width": 40e-9, "amp": 0.4}
+    if direct_x_pi is not None:
+        payload["direct_x_pi"] = direct_x_pi
+    assert ("X_pi" in _x_references(payload)) is plays_x_pi
+    operation_ids = {operation.id for operation in _build_operations(payload)}
+    assert ("X_pi" in operation_ids) is plays_x_pi
+
+
+def test_purr_model_direct_x_pi_reaches_x_and_ecr():
+    """From a PuRR model, a qubit with ``direct_x_pi`` set plays ``X_pi`` in ``X`` and in
+    its ECR; a qubit without it calls SX twice in ``X`` and has no ``X_pi``."""
+    hw = get_default_echo_hardware(2, connectivity=[(0, 1)])
+    hw.get_qubit(0).direct_x_pi = True
+
+    data = materialise(source_payload=json.loads(hw.get_calibration()))
+
+    def steps(qubit_id: str, operation_id: str) -> list[str]:
+        qubit = next(q for q in data.qubits if q.id == qubit_id)
+        (variant,) = next(o for o in qubit.operations if o.id == operation_id).variants
+        return [
+            step.operation_id
+            for step in variant.operation_steps
+            if isinstance(step, OperationReferenceStepData)
+        ]
+
+    q1_operation_ids = {
+        o.id for o in next(q for q in data.qubits if q.id == "Q1").operations
+    }
+    assert steps("Q0", "X") == ["X_pi"]
+    assert steps("Q0", "ecr_Q1") == ["zx_Q1", "X_pi", "zx_Q1"]
+    assert steps("Q1", "X") == ["SX", "SX"]
+    assert "X_pi" not in q1_operation_ids

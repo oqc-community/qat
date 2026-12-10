@@ -61,7 +61,7 @@ def _build_default_operation_builder(
         qubit_id=qubit_payload.get("id"),
         coupled_qubit_ids=_get_coupled_qubit_ids(qubit_payload),
         control_qubit_ids=_get_control_qubit_ids(qubit_payload),
-        has_x_pi=_has_x_pi_waveform(qubit_payload),
+        has_x_pi=_plays_x_pi(qubit_payload),
         reset_methods=reset_methods,
         default_reset_method=default_reset_method,
         ddrop_delay_ps=ddrop_delay_ps,
@@ -610,11 +610,20 @@ def _get_control_qubit_ids(qubit_payload: dict[str, Any]) -> tuple[str, ...]:
 def _has_x_pi_waveform(qubit_payload: dict[str, Any]) -> bool:
     """Return ``True`` when the qubit payload contains a calibrated X(π) pulse.
 
-    PuRR stores the full-pi X pulse parameters under ``pulse_hw_x_pi``. When absent
-    the ``X_pi`` operation and the ``X``/``Y`` gate variants that reference it must
-    be omitted to avoid unresolvable operation references.
+    PuRR stores the full-pi X pulse parameters under ``pulse_hw_x_pi``. Whether X(π)
+    plays it is :func:`_plays_x_pi`.
     """
     return isinstance(qubit_payload.get("pulse_hw_x_pi"), dict)
+
+
+def _plays_x_pi(qubit_payload: dict[str, Any]) -> bool:
+    """Return ``True`` when X(π) is played as one ``X_pi`` pulse.
+
+    As in the legacy builders, that needs a calibrated X(π) pulse and the qubit's
+    ``direct_x_pi`` flag, which PuRR defaults to ``False``. Otherwise X(π) is two
+    X(π/2) pulses.
+    """
+    return _has_x_pi_waveform(qubit_payload) and qubit_payload.get("direct_x_pi") is True
 
 
 def _build_operations(
@@ -627,9 +636,9 @@ def _build_operations(
     """Build the canonical operation set for a qubit.
 
     Single-qubit operations (X_pi_2, Z, X, Y, U, H, SX, SXdg, S, Sdg, T, Tdg,
-    measure, initiate) are always included. ``X_pi`` and the ``X``/``Y`` gate
-    variants that reference it are included only when the qubit has a calibrated
-    X(π) pulse (``pulse_hw_x_pi`` present in the PuRR payload).
+    measure, initiate) are always included. ``X_pi`` is included only when the qubit
+    plays X(π) as one calibrated pulse (see :func:`_plays_x_pi`). The ±π variants of
+    ``rx``/``ry`` always call ``X``, which plays one ``X_pi`` or calls ``SX`` twice.
 
     For each coupled target qubit (detected via cross-resonance pulse channels),
     ``zx_<target>`` (with ±π/4 variants), ``ecr_<target>`` and ``cnot_<target>`` are
