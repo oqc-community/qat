@@ -417,6 +417,7 @@ def test_with_qubit_with_operations():
     step = DelayOperationStepData(mode_id="drive_q0", duration=500)
     op = OperationData(
         id="delay_op",
+        kind="native",
         variants=(OperationVariantData(operation_steps=(step,)),),
     )
     canonical = _base().with_qubit("q1", 1, operations=(op,)).build()

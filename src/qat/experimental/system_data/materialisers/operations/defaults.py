@@ -10,14 +10,35 @@ gates (CNOT via ECR decomposition).
 These factories are designed for use by materialiser plugins such as the PuRR
 materialiser, but are not tied to any specific source format.
 
+Levels
+------
+
+Each default operation has a ``kind`` of ``"native"``, ``"gate"`` or ``"primitive"``;
+none is ``"composite"``.
+
+- **native:** ``SX``, ``X``, ``ecr_<t>``, ``rz``, ``measure``, ``reset``, ``delay``,
+  ``id`` and ``initiate``. They play pulses or call primitives only.
+- **primitive:** ``X_pi_2``, ``X_pi``, ``zx_<t>``, the cross-resonance cancellation
+  tones and the reset methods.
+- **gate:** every other operation, ``rx``, ``ry`` and ``U`` included. They call gates
+  only, so they decompose into the native gates.
+
+Overriding
+----------
+
+``rx`` and ``ry`` decompose into ``SX`` and ``X``. So a device whose ``rx`` and ``ry``
+are native, with ``X`` and ``SX`` as ``rx(π)`` and ``rx(π/2)``, must override ``rx``,
+``ry``, ``X`` and ``SX`` together, each with its new kind. Overriding ``X`` alone as
+``rx(π)`` makes a cycle, ``X → rx → X``.
+
 Mode IDs
 --------
 
 The following mode IDs are assumed to exist on the target qubit:
 
 - ``drive`` — main qubit drive channel, used for X pulses and virtual Z frame shifts.
-- ``measure`` — measurement pulse channel.
-- ``acquire`` — signal acquisition channel.
+- ``readout_measure`` — measurement pulse channel.
+- ``readout_acquire`` — signal acquisition channel.
 
 When constructing topology-aware two-qubit operations, the following coupling mode IDs
 are also expected:
@@ -41,7 +62,7 @@ in the mode's calibration data, as built by the PuRR qubit materialiser:
 - ``acquire`` — acquisition definition.
 """
 
-from typing import Any
+from typing import Any, Literal
 
 from qat.experimental.system_data.canonical.attributes import get_attribute_value
 from qat.experimental.system_data.canonical.schema import (
@@ -53,11 +74,11 @@ from qat.experimental.system_data.canonical.schema import (
     OperationCapabilityPredicateData,
     OperationComparisonPredicateData,
     OperationData,
+    OperationKind,
     OperationModeReferenceData,
     OperationNamedConstantData,
     OperationParameterData,
     OperationParameterRefData,
-    OperationPredicateClauseData,
     OperationReferenceStepData,
     OperationUnaryExprData,
     OperationVariantData,
@@ -97,8 +118,8 @@ def _unconditional(*steps: Any) -> OperationVariantData:
 
 def _simple_operation(
     id: str,
-    kind: str,
-    interface: str,
+    kind: OperationKind,
+    interface: Literal["public", "private"],
     *steps: Any,
     parameters: tuple[OperationParameterData, ...] = (),
 ) -> OperationData:
@@ -186,13 +207,17 @@ def _make_reset_private_operations(
     return resolved_reset_methods, resolved_default, reset_private_ops
 
 
-def _theta_ref_gate(id: str, base_op: str, theta: Any) -> OperationData:
-    """Public gate that delegates to ``base_op`` with a fixed theta argument."""
+def _make_fixed_angle_rotation_gate(
+    id: str, rotation_operation_id: str, theta: Any
+) -> OperationData:
+    """Public gate that applies the rotation ``rotation_operation_id`` at a fixed angle."""
     return _simple_operation(
         id,
         "gate",
         "public",
-        OperationReferenceStepData(operation_id=base_op, arguments=(("theta", theta),)),
+        OperationReferenceStepData(
+            operation_id=rotation_operation_id, arguments=(("theta", theta),)
+        ),
     )
 
 
@@ -221,21 +246,44 @@ def _z_wrap_variant(
     )
 
 
-def _isclose_and_direct_x_pi(
+def _angle_is_close_to(
     theta_ref: OperationParameterRefData,
     target: Any,
     tol: float = _RADIAN_ISCLOSE_TOLERANCE,
-) -> OperationPredicateClauseData:
-    """``all(isclose(theta, target), direct_x_pi)`` predicate clause."""
-    return OperationPredicateClauseData(
-        op="all",
-        predicates=(
-            OperationComparisonPredicateData(
-                op="isclose", left=theta_ref, right=target, tolerance=tol
+) -> OperationComparisonPredicateData:
+    """Predicate that ``theta`` is within ``tol`` radians of ``target``."""
+    return OperationComparisonPredicateData(
+        op="isclose", left=theta_ref, right=target, tolerance=tol
+    )
+
+
+def _x_pi_variants(
+    has_x_pi: bool, before: tuple[Any, ...] = (), after: tuple[Any, ...] = ()
+) -> tuple[OperationVariantData, ...]:
+    """Variants that play X(π) between the steps ``before`` and ``after``.
+
+    X(π) is one ``X_pi`` pulse on a qubit that has it calibrated and the ``direct_x_pi``
+    capability, and two ``X_pi_2`` pulses otherwise.
+
+    :param has_x_pi: Whether the qubit has a calibrated X(π) pulse.
+    :param before: Steps before the X(π).
+    :param after: Steps after the X(π).
+    """
+    # Without a direct X(π), QuantumInstructionBuilder.X(π) plays U(π, −π/2, π/2):
+    # rz(3π/2), X_pi_2, X_pi_2, rz(−π/2). The two X_pi_2 here differ from that only by a
+    # global phase, so the rotation is the same.
+    x_pi_2 = OperationReferenceStepData(operation_id="X_pi_2")
+    x_pi = (
+        OperationVariantData(
+            when=OperationCapabilityPredicateData(capability="direct_x_pi"),
+            operation_steps=(
+                *before,
+                OperationReferenceStepData(operation_id="X_pi"),
+                *after,
             ),
-            OperationCapabilityPredicateData(capability="direct_x_pi"),
         ),
     )
+    return (*(x_pi if has_x_pi else ()), _unconditional(*before, x_pi_2, x_pi_2, *after))
 
 
 def _cr_cancellation_primitive(
@@ -246,7 +294,7 @@ def _cr_cancellation_primitive(
     """Cross-resonance cancellation-tone primitive owned by the target qubit."""
     return _simple_operation(
         id,
-        "pulse_primitive",
+        "primitive",
         "private",
         PulseOperationStepData(
             mode_id=f"{control_qubit_id}.cross_resonance_cancellation",
@@ -266,7 +314,7 @@ def make_x_pi_2_operation() -> OperationData:
     """
     return _simple_operation(
         "X_pi_2",
-        "pulse_primitive",
+        "primitive",
         "private",
         PulseOperationStepData(mode_id="drive", waveform_definition="x_pi_2"),
     )
@@ -280,7 +328,7 @@ def make_x_pi_operation() -> OperationData:
     """
     return _simple_operation(
         "X_pi",
-        "pulse_primitive",
+        "primitive",
         "private",
         PulseOperationStepData(mode_id="drive", waveform_definition="x_pi"),
     )
@@ -348,57 +396,32 @@ def make_rz_gate(
 
     return _simple_operation(
         "rz",
-        "gate",
+        "native",
         "public",
         *steps,
         parameters=(theta_param,),
     )
 
 
-def make_rx_gate(has_x_pi: bool = True) -> OperationData:
-    """Return the Rx(θ) gate with conditional hardware-native variants.
+def make_rx_gate() -> OperationData:
+    """Return the Rx(θ) gate, which decomposes into ``SX``, ``X``, ``rz`` and ``U``.
 
-    The canonical parameterized X-axis rotation. All named X-axis gates (``X``,
-    ``SX``, ``SXdg``) are fixed-angle aliases of this operation.
+    The canonical parameterized X-axis rotation. ``SXdg`` is a fixed-angle alias of it.
 
     Variant selection:
 
-    - θ ≈  π/2 → ``X_pi_2`` (always available; no ``direct_x_pi`` guard)
-    - θ ≈ −π/2 → rz(−π) → ``X_pi_2`` → rz(π)
-        (always available; no ``direct_x_pi`` guard)
-    - θ ≈  π,   ``direct_x_pi`` capability present → ``X_pi`` (only when ``has_x_pi``)
-    - θ ≈ −π,   ``direct_x_pi`` capability present → rz(−π) → ``X_pi`` → rz(π)
-        (only when ``has_x_pi``)
+    - θ ≈  π/2 → ``SX``
+    - θ ≈ −π/2 → rz(−π) → ``SX`` → rz(π)
+    - θ ≈  π → ``X``
+    - θ ≈ −π → rz(−π) → ``X`` → rz(π)
     - default → decompose via ``U`` gate
 
     Default angle is π.
-
-    :param has_x_pi: Whether a calibrated X(π) pulse is available on the qubit. When
-        ``False`` the two ``X_pi``-referencing variants are omitted, leaving 3 variants.
     """
     theta_param = OperationParameterData(
         name="theta", type_expr="float", optional=True, default_value=_PI, units="radians"
     )
     _theta_ref = OperationParameterRefData(parameter="theta")
-
-    _x_pi_variants = (
-        (
-            OperationVariantData(
-                when=_isclose_and_direct_x_pi(_theta_ref, _PI, _RADIAN_ISCLOSE_TOLERANCE),
-                operation_steps=(OperationReferenceStepData(operation_id="X_pi"),),
-            ),
-            _z_wrap_variant(
-                when=_isclose_and_direct_x_pi(
-                    _theta_ref, _NEG_PI, _RADIAN_ISCLOSE_TOLERANCE
-                ),
-                op_id="X_pi",
-                pre_z=_NEG_PI,
-                post_z=_PI,
-            ),
-        )
-        if has_x_pi
-        else ()
-    )
 
     return OperationData(
         id="rx",
@@ -407,28 +430,25 @@ def make_rx_gate(has_x_pi: bool = True) -> OperationData:
         parameters=(theta_param,),
         variants=(
             OperationVariantData(
-                when=OperationComparisonPredicateData(
-                    op="isclose",
-                    left=_theta_ref,
-                    right=_PI_OVER_2,
-                    tolerance=_RADIAN_ISCLOSE_TOLERANCE,
-                ),
-                operation_steps=(OperationReferenceStepData(operation_id="X_pi_2"),),
+                when=_angle_is_close_to(_theta_ref, _PI_OVER_2),
+                operation_steps=(OperationReferenceStepData(operation_id="SX"),),
+            ),
+            _z_wrap_variant(
+                when=_angle_is_close_to(_theta_ref, _NEG_PI_OVER_2),
+                op_id="SX",
+                pre_z=_NEG_PI,
+                post_z=_PI,
             ),
             OperationVariantData(
-                when=OperationComparisonPredicateData(
-                    op="isclose",
-                    left=_theta_ref,
-                    right=_NEG_PI_OVER_2,
-                    tolerance=_RADIAN_ISCLOSE_TOLERANCE,
-                ),
-                operation_steps=(
-                    _z_ref(_NEG_PI),
-                    OperationReferenceStepData(operation_id="X_pi_2"),
-                    _z_ref(_PI),
-                ),
+                when=_angle_is_close_to(_theta_ref, _PI),
+                operation_steps=(OperationReferenceStepData(operation_id="X"),),
             ),
-            *_x_pi_variants,
+            _z_wrap_variant(
+                when=_angle_is_close_to(_theta_ref, _NEG_PI),
+                op_id="X",
+                pre_z=_NEG_PI,
+                post_z=_PI,
+            ),
             _unconditional(
                 OperationReferenceStepData(
                     operation_id="U",
@@ -443,26 +463,21 @@ def make_rx_gate(has_x_pi: bool = True) -> OperationData:
     )
 
 
-def make_ry_gate(has_x_pi: bool = True) -> OperationData:
-    """Return the Ry(θ) gate with conditional hardware-native variants.
+def make_ry_gate() -> OperationData:
+    """Return the Ry(θ) gate, which decomposes into ``SX``, ``X``, ``rz`` and ``U``.
 
     The canonical parameterized Y-axis rotation. The named gate ``Y`` is a
     fixed-angle alias of this operation.
 
     Variant selection mirrors the ``QuantumInstructionBuilder.Y`` dispatch:
 
-    - θ ≈  π/2 → rz(−π/2) → X_pi_2 → rz(π/2)
-    - θ ≈ −π/2 → rz( π/2) → X_pi_2 → rz(−π/2)
-    - θ ≈  π,   ``direct_x_pi`` present → rz(−π/2) → X_pi → rz(π/2)
-      (only when ``has_x_pi``)
-    - θ ≈ −π,   ``direct_x_pi`` present → rz( π/2) → X_pi → rz(−π/2)
-      (only when ``has_x_pi``)
+    - θ ≈  π/2 → rz(−π/2) → SX → rz(π/2)
+    - θ ≈ −π/2 → rz( π/2) → SX → rz(−π/2)
+    - θ ≈  π → rz(−π/2) → X → rz(π/2)
+    - θ ≈ −π → rz( π/2) → X → rz(−π/2)
     - default → decompose via ``U(theta, phi=0, lambda=0)``
 
     Default angle is π.
-
-    :param has_x_pi: Whether a calibrated X(π) pulse is available on the qubit. When
-        ``False`` the two ``X_pi``-referencing variants are omitted, leaving 3 variants.
     """
     theta_param = OperationParameterData(
         name="theta",
@@ -473,58 +488,36 @@ def make_ry_gate(has_x_pi: bool = True) -> OperationData:
     )
     _theta_ref = OperationParameterRefData(parameter="theta")
 
-    _x_pi_variants = (
-        (
-            # ry(±π): direct_x_pi guard required for X_pi.
-            _z_wrap_variant(
-                when=_isclose_and_direct_x_pi(_theta_ref, _PI, _RADIAN_ISCLOSE_TOLERANCE),
-                op_id="X_pi",
-                pre_z=_NEG_PI_OVER_2,
-                post_z=_PI_OVER_2,
-            ),
-            _z_wrap_variant(
-                when=_isclose_and_direct_x_pi(
-                    _theta_ref, _NEG_PI, _RADIAN_ISCLOSE_TOLERANCE
-                ),
-                op_id="X_pi",
-                pre_z=_PI_OVER_2,
-                post_z=_NEG_PI_OVER_2,
-            ),
-        )
-        if has_x_pi
-        else ()
-    )
-
     return OperationData(
         id="ry",
         kind="gate",
         interface="public",
         parameters=(theta_param,),
         variants=(
-            # ry(±π/2): no direct_x_pi guard — X_pi_2 is always available.
             _z_wrap_variant(
-                when=OperationComparisonPredicateData(
-                    op="isclose",
-                    left=_theta_ref,
-                    right=_PI_OVER_2,
-                    tolerance=_RADIAN_ISCLOSE_TOLERANCE,
-                ),
-                op_id="X_pi_2",
+                when=_angle_is_close_to(_theta_ref, _PI_OVER_2),
+                op_id="SX",
                 pre_z=_NEG_PI_OVER_2,
                 post_z=_PI_OVER_2,
             ),
             _z_wrap_variant(
-                when=OperationComparisonPredicateData(
-                    op="isclose",
-                    left=_theta_ref,
-                    right=_NEG_PI_OVER_2,
-                    tolerance=_RADIAN_ISCLOSE_TOLERANCE,
-                ),
-                op_id="X_pi_2",
+                when=_angle_is_close_to(_theta_ref, _NEG_PI_OVER_2),
+                op_id="SX",
                 pre_z=_PI_OVER_2,
                 post_z=_NEG_PI_OVER_2,
             ),
-            *_x_pi_variants,
+            _z_wrap_variant(
+                when=_angle_is_close_to(_theta_ref, _PI),
+                op_id="X",
+                pre_z=_NEG_PI_OVER_2,
+                post_z=_PI_OVER_2,
+            ),
+            _z_wrap_variant(
+                when=_angle_is_close_to(_theta_ref, _NEG_PI),
+                op_id="X",
+                pre_z=_PI_OVER_2,
+                post_z=_NEG_PI_OVER_2,
+            ),
             _unconditional(
                 OperationReferenceStepData(
                     operation_id="U",
@@ -536,60 +529,68 @@ def make_ry_gate(has_x_pi: bool = True) -> OperationData:
 
 
 # ── Named gate aliases ────────────────────────────────────────────────────────
-# Fixed-angle aliases matching the QASM2 qelib1.inc gate set.
-# These delegate to the parameterized rotation gates above.
+# Fixed-angle aliases matching the QASM2 qelib1.inc gate set. Most delegate to the
+# parameterized rotation gates above; X and SX play their pulses, so they are native.
 
 
-def make_x_gate() -> OperationData:
-    """Return the X (Pauli-X) gate: rx(π)."""
-    return _theta_ref_gate("X", "rx", _PI)
+def make_x_gate(has_x_pi: bool = True) -> OperationData:
+    """Return the native X (Pauli-X) gate: one ``X_pi``, or two ``X_pi_2``.
+
+    :param has_x_pi: Whether the qubit has a calibrated X(π) pulse. When ``False`` the
+        ``X_pi`` variant is omitted.
+    """
+    return OperationData(
+        id="X", kind="native", interface="public", variants=_x_pi_variants(has_x_pi)
+    )
 
 
 def make_y_gate() -> OperationData:
     """Return the Y (Pauli-Y) gate: ry(π)."""
-    return _theta_ref_gate("Y", "ry", _PI)
+    return _make_fixed_angle_rotation_gate("Y", "ry", _PI)
 
 
 def make_z_gate() -> OperationData:
     """Return the Z (Pauli-Z) gate: rz(π)."""
-    return _theta_ref_gate("Z", "rz", _PI)
+    return _make_fixed_angle_rotation_gate("Z", "rz", _PI)
 
 
 def make_sx_operation() -> OperationData:
-    """Return the SX (√X) gate: rx(π/2)."""
-    return _theta_ref_gate("SX", "rx", _PI_OVER_2)
+    """Return the native SX (√X) gate: one ``X_pi_2`` pulse."""
+    return _simple_operation(
+        "SX", "native", "public", OperationReferenceStepData(operation_id="X_pi_2")
+    )
 
 
 def make_sxdg_operation() -> OperationData:
     """Return the SXdg (√X†) gate: rx(−π/2)."""
-    return _theta_ref_gate("SXdg", "rx", _NEG_PI_OVER_2)
+    return _make_fixed_angle_rotation_gate("SXdg", "rx", _NEG_PI_OVER_2)
 
 
 def make_s_operation() -> OperationData:
     """Return the S gate: rz(π/2)."""
-    return _theta_ref_gate("S", "rz", _PI_OVER_2)
+    return _make_fixed_angle_rotation_gate("S", "rz", _PI_OVER_2)
 
 
 def make_sdg_operation() -> OperationData:
     """Return the Sdg gate: rz(−π/2)."""
-    return _theta_ref_gate("Sdg", "rz", _NEG_PI_OVER_2)
+    return _make_fixed_angle_rotation_gate("Sdg", "rz", _NEG_PI_OVER_2)
 
 
 def make_t_operation() -> OperationData:
     """Return the T gate: rz(π/4)."""
-    return _theta_ref_gate("T", "rz", _PI_OVER_4)
+    return _make_fixed_angle_rotation_gate("T", "rz", _PI_OVER_4)
 
 
 def make_tdg_operation() -> OperationData:
     """Return the Tdg gate: rz(−π/4)."""
-    return _theta_ref_gate("Tdg", "rz", _NEG_PI_OVER_4)
+    return _make_fixed_angle_rotation_gate("Tdg", "rz", _NEG_PI_OVER_4)
 
 
 def make_u_gate() -> OperationData:
     """Return the U(θ, φ, λ) gate.
 
-    Decomposition matches :meth:`QuantumInstructionBuilder.U` and is expressed
-    in terms of ``rz`` and ``X_pi_2`` primitives.
+    Decomposition matches :meth:`QuantumInstructionBuilder.U` and is expressed in terms
+    of the ``rz`` and ``SX`` gates.
     """
     theta_param = OperationParameterData(
         name="theta", type_expr="float", optional=True, units="radians"
@@ -609,9 +610,9 @@ def make_u_gate() -> OperationData:
         "gate",
         "public",
         _z_ref(OperationBinaryExprData(op="add", left=_lambda_ref, right=_PI)),
-        OperationReferenceStepData(operation_id="X_pi_2"),
+        OperationReferenceStepData(operation_id="SX"),
         _z_ref(OperationBinaryExprData(op="sub", left=_PI, right=_theta_ref)),
-        OperationReferenceStepData(operation_id="X_pi_2"),
+        OperationReferenceStepData(operation_id="SX"),
         _z_ref(_phi_ref),
         parameters=(theta_param, phi_param, lambda_param),
     )
@@ -638,16 +639,16 @@ def make_had_operation() -> OperationData:
 def make_measure_operation() -> OperationData:
     """Return the measure gate.
 
-    Sends a measurement pulse on the ``measure`` mode (using the ``measure`` waveform
-    definition) and captures the qubit response on the ``acquire`` mode (using the
-    ``acquire`` acquire definition).
+    Sends a measurement pulse on the ``readout_measure`` mode (using the ``measure``
+    waveform definition) and captures the qubit response on the ``readout_acquire`` mode
+    (using the ``acquire`` acquire definition).
     """
     return _simple_operation(
         "measure",
-        "gate",
+        "native",
         "public",
-        PulseOperationStepData(mode_id="measure", waveform_definition="measure"),
-        AcquireOperationStepData(mode_id="acquire", acquire_definition="acquire"),
+        PulseOperationStepData(mode_id="readout_measure", waveform_definition="measure"),
+        AcquireOperationStepData(mode_id="readout_acquire", acquire_definition="acquire"),
     )
 
 
@@ -663,7 +664,7 @@ def make_passive_reset_operation(
     """
     return _simple_operation(
         operation_id,
-        "utility",
+        "primitive",
         "private",
         DelayOperationStepData(mode_id="drive", duration=duration_ps),
     )
@@ -690,7 +691,7 @@ def make_ddrop_reset_operation(
     if delay_ps is not None:
         steps.append(DelayOperationStepData(mode_id="reset", duration=delay_ps))
         steps.append(DelayOperationStepData(mode_id="readout_reset", duration=delay_ps))
-    return _simple_operation(operation_id, "utility", "private", *steps)
+    return _simple_operation(operation_id, "primitive", "private", *steps)
 
 
 def make_reset_operation(
@@ -711,7 +712,7 @@ def make_reset_operation(
 
     return _simple_operation(
         "reset",
-        "utility",
+        "native",
         "public",
         OperationReferenceStepData(operation_id=method.operation_name),
     )
@@ -724,7 +725,7 @@ def make_zx_operation(
     target_qubit_id: str,
     own_qubit_id: str,
 ) -> OperationData:
-    """Return the ZX(θ) cross-resonance entangling gate owned by the control qubit.
+    """Return the ZX(θ) cross-resonance primitive operation owned by the control qubit.
 
     Supports θ = π/4 and θ = −π/4, which are the only angles available in the
     :class:`~qat.ir.instruction_builder.QuantumInstructionBuilder`. For any other
@@ -740,6 +741,10 @@ def make_zx_operation(
     3. (unconditional fallback) — raises ``NotImplementedError``; general ZX(θ) is not
        yet supported.
 
+    The syncs before and after each tone cover both tones and both qubits' ``drive``, so
+    drive pulses on either qubit do not overlap the tones. ``QuantumInstructionBuilder``
+    syncs every channel of both qubits; this syncs only those four.
+
     :param target_qubit_id: Identifier of the target (driven) qubit (e.g. ``"q1"``).
     :param own_qubit_id: Identifier of the owning control qubit (e.g. ``"q0"``).
     """
@@ -751,6 +756,16 @@ def make_zx_operation(
     cancellation_mode = OperationModeReferenceData(
         qubit_id=target_qubit_id,
         mode_id=f"{own_qubit_id}.cross_resonance_cancellation",
+    )
+    tone_sync = SyncOperationStepData(
+        mode_refs=frozenset(
+            {
+                OperationModeReferenceData(mode_id="drive"),
+                OperationModeReferenceData(qubit_id=target_qubit_id, mode_id="drive"),
+                cr_mode,
+                cancellation_mode,
+            }
+        )
     )
 
     def _zx_variant(
@@ -766,20 +781,20 @@ def make_zx_operation(
                 tolerance=_RADIAN_ISCLOSE_TOLERANCE,
             ),
             operation_steps=(
-                SyncOperationStepData(mode_refs=frozenset({cr_mode, cancellation_mode})),
+                tone_sync,
                 PulseOperationStepData(
                     mode_id=cr_mode.mode_id, waveform_definition=waveform
                 ),
                 OperationReferenceStepData(
                     operation_id=cancellation_op_id, qubit_id=target_qubit_id
                 ),
-                SyncOperationStepData(mode_refs=frozenset({cr_mode, cancellation_mode})),
+                tone_sync,
             ),
         )
 
     return OperationData(
         id=f"zx_{target_qubit_id}",
-        kind="gate",
+        kind="primitive",
         interface="private",
         parameters=(
             OperationParameterData(name="theta", type_expr="float", units="radians"),
@@ -834,27 +849,37 @@ def make_zx_neg_pi_4_cancellation_operation(control_qubit_id: str) -> OperationD
     )
 
 
-def make_ecr_operation(target_qubit_id: str) -> OperationData:
-    """Return the ECR (echoed cross-resonance) gate targeting ``target_qubit_id``.
+def make_ecr_operation(target_qubit_id: str, has_x_pi: bool = True) -> OperationData:
+    """Return the native ECR (echoed cross-resonance) gate targeting ``target_qubit_id``.
 
-    Decomposes as::
+    Plays::
 
-        ZX(π/4, ctrl→tgt) → X(ctrl, π) → ZX(−π/4, ctrl→tgt)
+        ZX(π/4, ctrl→tgt) → X(π) pulses on ctrl → ZX(−π/4, ctrl→tgt)
+
+    It calls the X(π) pulses directly, not the ``X`` gate, so it is native.
 
     :param target_qubit_id: Identifier of the target qubit (e.g. ``"q1"``).
+    :param has_x_pi: Whether the control has a calibrated X(π) pulse. When ``False`` the
+        ``X_pi`` variant is omitted.
     """
-    return _simple_operation(
-        f"ecr_{target_qubit_id}",
-        "gate",
-        "private",
-        OperationReferenceStepData(
-            operation_id=f"zx_{target_qubit_id}",
-            arguments=(("theta", _PI_OVER_4),),
-        ),
-        OperationReferenceStepData(operation_id="X"),
-        OperationReferenceStepData(
-            operation_id=f"zx_{target_qubit_id}",
-            arguments=(("theta", _NEG_PI_OVER_4),),
+    return OperationData(
+        id=f"ecr_{target_qubit_id}",
+        kind="native",
+        interface="private",
+        variants=_x_pi_variants(
+            has_x_pi,
+            before=(
+                OperationReferenceStepData(
+                    operation_id=f"zx_{target_qubit_id}",
+                    arguments=(("theta", _PI_OVER_4),),
+                ),
+            ),
+            after=(
+                OperationReferenceStepData(
+                    operation_id=f"zx_{target_qubit_id}",
+                    arguments=(("theta", _NEG_PI_OVER_4),),
+                ),
+            ),
         ),
     )
 
@@ -1135,7 +1160,7 @@ def make_id_gate() -> OperationData:
     """
     return OperationData(
         id="id",
-        kind="gate",
+        kind="native",
         interface="public",
         parameters=(),
         variants=(_unconditional(),),
@@ -1164,7 +1189,7 @@ def make_delay_operation() -> OperationData:
     _duration_ref = OperationParameterRefData(parameter="duration")
     return OperationData(
         id="delay",
-        kind="gate",
+        kind="native",
         interface="public",
         parameters=(_duration_param,),
         variants=(
@@ -1242,7 +1267,7 @@ class DefaultOperationBuilder(AbstractOperationBuilder):
     # ── Private/support single-qubit operations ──────────────────────────────
 
     def make_private_single_qubit_operations(self) -> tuple[OperationData, ...]:
-        """Return private pulse primitives used by default gate decompositions."""
+        """Return the primitive operations that default gates reference."""
         _, _, reset_ops = _make_reset_private_operations(
             self.reset_methods,
             self.default_reset_method,
@@ -1262,8 +1287,8 @@ class DefaultOperationBuilder(AbstractOperationBuilder):
     # ── Single-qubit gates ────────────────────────────────────────────────────
 
     def make_x_gate(self) -> OperationData:
-        """Return the X (Pauli-X) fixed-angle alias gate: rx(π)."""
-        return make_x_gate()
+        """Return the native X (Pauli-X) gate."""
+        return make_x_gate(has_x_pi=self.has_x_pi)
 
     def make_y_gate(self) -> OperationData:
         """Return the Y (Pauli-Y) fixed-angle alias gate: ry(π)."""
@@ -1305,11 +1330,11 @@ class DefaultOperationBuilder(AbstractOperationBuilder):
 
     def make_rx_gate(self) -> OperationData:
         """Return the Rx(θ) gate."""
-        return make_rx_gate(has_x_pi=self.has_x_pi)
+        return make_rx_gate()
 
     def make_ry_gate(self) -> OperationData:
         """Return the Ry(θ) gate."""
-        return make_ry_gate(has_x_pi=self.has_x_pi)
+        return make_ry_gate()
 
     def make_rz_gate(self) -> OperationData:
         """Return the Rz(θ) gate."""
@@ -1370,7 +1395,7 @@ class DefaultOperationBuilder(AbstractOperationBuilder):
         return tuple(operations)
 
     def make_zx_operation(self, target_qubit_id: str) -> OperationData:
-        """Return the ZX(θ) gate targeting ``target_qubit_id``."""
+        """Return the ZX(θ) primitive operation targeting ``target_qubit_id``."""
         if self.qubit_id is None:
             raise ValueError(
                 "qubit_id must be set on the builder to construct ZX operations."
@@ -1381,7 +1406,7 @@ class DefaultOperationBuilder(AbstractOperationBuilder):
 
     def make_ecr_operation(self, target_qubit_id: str) -> OperationData:
         """Return the ECR gate targeting ``target_qubit_id``."""
-        return make_ecr_operation(target_qubit_id=target_qubit_id)
+        return make_ecr_operation(target_qubit_id=target_qubit_id, has_x_pi=self.has_x_pi)
 
     def make_cnot_operation(self, target_qubit_id: str) -> OperationData:
         """Return the CNOT gate targeting ``target_qubit_id``."""
@@ -1413,7 +1438,7 @@ def make_initiate_operation() -> OperationData:
     """
     return OperationData(
         id="initiate",
-        kind="utility",
+        kind="native",
         interface="public",
         parameters=(),
         variants=(
@@ -1443,8 +1468,8 @@ def make_default_operations(
     :param control_qubit_ids: Identifiers of qubits that drive this qubit (i.e. this
         qubit is the target). Generates ZX cancellation-tone primitives for each.
     :param has_x_pi: Whether a calibrated X(π) pulse is available on the qubit.
-        Controls inclusion of ``X_pi`` and the corresponding variants in
-        parameterised ``rx`` and ``ry``.
+        Controls inclusion of ``X_pi`` and the variants of ``X`` and ``ecr_<t>`` that
+        play it.
     :param reset_methods: Supported reset strategies (top-level canonical metadata).
     :param default_reset_method: Default reset method type selected from
         ``reset_methods``.

@@ -687,20 +687,38 @@ class OperationVariantData:
     operation_steps: tuple[OperationStepData | OperationData, ...] = ()
 
 
+OperationKind = Literal["gate", "native", "primitive", "composite"]
+"""The kind of an operation: ``"gate"``, ``"native"``, ``"primitive"`` or
+``"composite"``."""
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class OperationData:
     """Canonical qubit-owned operation definition.
 
-    ``OperationData`` is the single abstraction for both customer-facing gates and
-    internal helper operations. Gate-ness is expressed by ``kind`` and ``interface``
-    metadata, not by a separate schema object.
+    ``OperationData`` is the single abstraction for gates and primitives. ``kind`` says
+    which, and ``interface`` the visibility.
+
+    Gates are circuit-level operations, of three kinds:
+
+    - ``"native"``: the device plays it directly. Each variant only plays pulse
+      instructions or calls primitives.
+    - ``"gate"``: it decomposes. Each variant only calls other gates.
+    - ``"composite"``: reserved. A gate played as one schedule, with its whole body
+      expanded and not checked.
+
+    A ``"primitive"`` is defined at the pulse level and never calls a gate. Any variant
+    may also hold an error step. ``kind`` is a label: nothing checks the body against it,
+    so whoever builds the system data must keep the two consistent.
 
     Operations are decomposed via ``variants``, which support symbolic parameters and
     conditional expansions. Each variant contains ordered operation steps or nested
     operations.
 
     :ivar id: Operation identifier.
-    :ivar kind: Operation kind tag.
+    :ivar kind: The kind of the operation: ``"gate"``, such as ``H``; ``"native"``, such
+        as ``SX`` or ``measure``; ``"primitive"``, such as ``X_pi_2``; or
+        ``"composite"``, which no default operation uses yet.
     :ivar interface: Visibility classification.
     :ivar parameters: Operation parameter signature.
     :ivar variants: Conditional expansion variants.
@@ -708,13 +726,7 @@ class OperationData:
     """
 
     id: str
-    kind: Literal[
-        "gate",
-        "pulse_primitive",
-        "acquire_primitive",
-        "utility",
-        "composite",
-    ] = "composite"
+    kind: OperationKind = "gate"
     interface: Literal["public", "private"] = "private"
     parameters: tuple[OperationParameterData, ...] = ()
     variants: tuple[OperationVariantData, ...] = ()

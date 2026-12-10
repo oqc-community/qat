@@ -469,3 +469,9 @@ def test_error_operation_step_data_custom_error_type_is_valid_exception():
     assert not is_valid_error_type("MyCustomError")  # unqualified, not a built-in
     assert not is_valid_error_type("3")
     assert not is_valid_error_type("")
+
+
+def test_operation_data_kind_defaults_to_gate():
+    """An operation built without a kind is a gate."""
+
+    assert OperationData(id="op0").kind == "gate"
