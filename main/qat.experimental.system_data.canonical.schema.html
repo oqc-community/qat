@@ -6,7 +6,7 @@
   <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>qat.experimental.system_data.canonical.schema module &mdash; qat-compiler 3.0.0.post468.dev20261208111521 documentation</title>
+  <title>qat.experimental.system_data.canonical.schema module &mdash; qat-compiler 3.0.0.post471.dev20261210103154 documentation</title>
       <link rel="stylesheet" type="text/css" href="_static/pygments.css?v=bb4b49ea" />
       <link rel="stylesheet" type="text/css" href="_static/css/theme.css?v=9edc463e" />
       <link rel="stylesheet" type="text/css" href="_static/graphviz.css?v=4ae1632d" />
@@ -1429,12 +1429,22 @@ structure with no string evaluation, so there is no injection risk.</p>
 
 <dl class="py class">
 <dt class="sig sig-object py" id="qat.experimental.system_data.canonical.schema.OperationData">
-<em class="property"><span class="k"><span class="pre">class</span></span><span class="w"> </span></em><span class="sig-name descname"><span class="pre">OperationData</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="keyword-only-separator o"><abbr title="Keyword-only parameters separator (PEP 3102)"><span class="pre">*</span></abbr></span></em>, <em class="sig-param"><span class="n"><span class="pre">id</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">kind</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">'composite'</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">interface</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">'private'</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">parameters</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">()</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">variants</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">()</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">attributes</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">()</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#qat.experimental.system_data.canonical.schema.OperationData" title="Link to this definition"></a></dt>
+<em class="property"><span class="k"><span class="pre">class</span></span><span class="w"> </span></em><span class="sig-name descname"><span class="pre">OperationData</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="keyword-only-separator o"><abbr title="Keyword-only parameters separator (PEP 3102)"><span class="pre">*</span></abbr></span></em>, <em class="sig-param"><span class="n"><span class="pre">id</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">kind</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">'gate'</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">interface</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">'private'</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">parameters</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">()</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">variants</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">()</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">attributes</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">()</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#qat.experimental.system_data.canonical.schema.OperationData" title="Link to this definition"></a></dt>
 <dd><p>Bases: <code class="xref py py-class docutils literal notranslate"><span class="pre">object</span></code></p>
 <p>Canonical qubit-owned operation definition.</p>
-<p><code class="docutils literal notranslate"><span class="pre">OperationData</span></code> is the single abstraction for both customer-facing gates and
-internal helper operations. Gate-ness is expressed by <code class="docutils literal notranslate"><span class="pre">kind</span></code> and <code class="docutils literal notranslate"><span class="pre">interface</span></code>
-metadata, not by a separate schema object.</p>
+<p><code class="docutils literal notranslate"><span class="pre">OperationData</span></code> is the single abstraction for gates and primitives. <code class="docutils literal notranslate"><span class="pre">kind</span></code> says
+which, and <code class="docutils literal notranslate"><span class="pre">interface</span></code> the visibility.</p>
+<p>Gates are circuit-level operations, of three kinds:</p>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">&quot;native&quot;</span></code>: the device plays it directly. Each variant only plays pulse
+instructions or calls primitives.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">&quot;gate&quot;</span></code>: it decomposes. Each variant only calls other gates.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">&quot;composite&quot;</span></code>: reserved. A gate played as one schedule, with its whole body
+expanded and not checked.</p></li>
+</ul>
+<p>A <code class="docutils literal notranslate"><span class="pre">&quot;primitive&quot;</span></code> is defined at the pulse level and never calls a gate. Any variant
+may also hold an error step. <code class="docutils literal notranslate"><span class="pre">kind</span></code> is a label: nothing checks the body against it,
+so whoever builds the system data must keep the two consistent.</p>
 <p>Operations are decomposed via <code class="docutils literal notranslate"><span class="pre">variants</span></code>, which support symbolic parameters and
 conditional expansions. Each variant contains ordered operation steps or nested
 operations.</p>
@@ -1442,7 +1452,9 @@ operations.</p>
 <dt class="field-odd">Variables<span class="colon">:</span></dt>
 <dd class="field-odd"><ul class="simple">
 <li><p><strong>id</strong> – Operation identifier.</p></li>
-<li><p><strong>kind</strong> – Operation kind tag.</p></li>
+<li><p><strong>kind</strong> – The kind of the operation: <code class="docutils literal notranslate"><span class="pre">&quot;gate&quot;</span></code>, such as <code class="docutils literal notranslate"><span class="pre">H</span></code>; <code class="docutils literal notranslate"><span class="pre">&quot;native&quot;</span></code>, such
+as <code class="docutils literal notranslate"><span class="pre">SX</span></code> or <code class="docutils literal notranslate"><span class="pre">measure</span></code>; <code class="docutils literal notranslate"><span class="pre">&quot;primitive&quot;</span></code>, such as <code class="docutils literal notranslate"><span class="pre">X_pi_2</span></code>; or
+<code class="docutils literal notranslate"><span class="pre">&quot;composite&quot;</span></code>, which no default operation uses yet.</p></li>
 <li><p><strong>interface</strong> – Visibility classification.</p></li>
 <li><p><strong>parameters</strong> – Operation parameter signature.</p></li>
 <li><p><strong>variants</strong> – Conditional expansion variants.</p></li>
@@ -1467,7 +1479,7 @@ operations.</p>
 
 <dl class="py attribute">
 <dt class="sig sig-object py" id="qat.experimental.system_data.canonical.schema.OperationData.kind">
-<span class="sig-name descname"><span class="pre">kind</span></span><em class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><code class="xref py py-data docutils literal notranslate"><span class="pre">Literal</span></code><span class="pre">[</span><code class="docutils literal notranslate"><span class="pre">'gate'</span></code><span class="pre">,</span> <code class="docutils literal notranslate"><span class="pre">'pulse_primitive'</span></code><span class="pre">,</span> <code class="docutils literal notranslate"><span class="pre">'acquire_primitive'</span></code><span class="pre">,</span> <code class="docutils literal notranslate"><span class="pre">'utility'</span></code><span class="pre">,</span> <code class="docutils literal notranslate"><span class="pre">'composite'</span></code><span class="pre">]</span></em><a class="headerlink" href="#qat.experimental.system_data.canonical.schema.OperationData.kind" title="Link to this definition"></a></dt>
+<span class="sig-name descname"><span class="pre">kind</span></span><em class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><code class="xref py py-data docutils literal notranslate"><span class="pre">Literal</span></code><span class="pre">[</span><code class="docutils literal notranslate"><span class="pre">'gate'</span></code><span class="pre">,</span> <code class="docutils literal notranslate"><span class="pre">'native'</span></code><span class="pre">,</span> <code class="docutils literal notranslate"><span class="pre">'primitive'</span></code><span class="pre">,</span> <code class="docutils literal notranslate"><span class="pre">'composite'</span></code><span class="pre">]</span></em><a class="headerlink" href="#qat.experimental.system_data.canonical.schema.OperationData.kind" title="Link to this definition"></a></dt>
 <dd></dd></dl>
 
 <dl class="py attribute">
@@ -1480,6 +1492,14 @@ operations.</p>
 <span class="sig-name descname"><span class="pre">variants</span></span><em class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><code class="xref py py-class docutils literal notranslate"><span class="pre">tuple</span></code><span class="pre">[</span><a class="reference internal" href="#qat.experimental.system_data.canonical.schema.OperationVariantData" title="qat.experimental.system_data.canonical.schema.OperationVariantData"><code class="xref py py-class docutils literal notranslate"><span class="pre">OperationVariantData</span></code></a><span class="pre">,</span> <code class="xref py py-data docutils literal notranslate"><span class="pre">...</span></code><span class="pre">]</span></em><a class="headerlink" href="#qat.experimental.system_data.canonical.schema.OperationData.variants" title="Link to this definition"></a></dt>
 <dd></dd></dl>
 
+</dd></dl>
+
+<dl class="py data">
+<dt class="sig sig-object py" id="qat.experimental.system_data.canonical.schema.OperationKind">
+<span class="sig-name descname"><span class="pre">OperationKind</span></span><a class="headerlink" href="#qat.experimental.system_data.canonical.schema.OperationKind" title="Link to this definition"></a></dt>
+<dd><p>The kind of an operation: <code class="docutils literal notranslate"><span class="pre">&quot;gate&quot;</span></code>, <code class="docutils literal notranslate"><span class="pre">&quot;native&quot;</span></code>, <code class="docutils literal notranslate"><span class="pre">&quot;primitive&quot;</span></code> or
+<code class="docutils literal notranslate"><span class="pre">&quot;composite&quot;</span></code>.</p>
+<p>alias of <code class="xref py py-obj docutils literal notranslate"><span class="pre">Literal</span></code>[‘gate’, ‘native’, ‘primitive’, ‘composite’]</p>
 </dd></dl>
 
 <dl class="py class">
@@ -1807,9 +1827,9 @@ Non-numeric types (<code class="docutils literal notranslate"><span class="pre">
 <p>Virtual phase-shift step applied to a mode’s reference frame.</p>
 <p>No physical pulse is emitted. This step represents a virtual Z rotation: the
 hardware implementation tracks the shift as a frame offset on the specified mode.</p>
-<p>When applied to the <code class="docutils literal notranslate"><span class="pre">drive</span></code> mode the runtime is expected to propagate the frame
-shift to all associated cross-resonance and cross-resonance-cancellation modes via
-accompanying cross-qubit mode references in the same variant (one per coupled qubit).</p>
+<p>A virtual Z rotation shifts every mode at the qubit’s frequency, each with its own
+step: the <code class="docutils literal notranslate"><span class="pre">drive</span></code> mode and, in the cross-resonance model, the cross-resonance and
+cancellation modes the qubit owns as a target.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Variables<span class="colon">:</span></dt>
 <dd class="field-odd"><ul class="simple">
