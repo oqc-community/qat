@@ -20,18 +20,24 @@ arrays only reflect retained shots.
 
 import numpy as np
 import pytest
-from compiler_config.config import CompilerConfig, QuantumResultsFormat, Tket
+from compiler_config.config import (
+    CompilerConfig,
+    InlineResultsProcessing,
+    QuantumResultsFormat,
+    Tket,
+)
 
 from qat import QAT
 from qat.core.metrics_base import MetricsManager
 from qat.core.result_base import ResultManager
 from qat.executables import AcquireData, Executable
 from qat.ir.instruction_basetypes import AcquireMode
-from qat.ir.instructions import Assign
+from qat.ir.instructions import Assign, Variable
 from qat.ir.measure import Discriminate, Equalise, PostSelect
 from qat.model.loaders.lucy import LucyModelLoader
 from qat.model.post_processing import MaxLikelihoodMethod, MLDiscriminateParams
 from qat.pipelines.waveform import EchoPipeline, PipelineConfig
+from qat.purr.backends.echo import get_default_echo_hardware
 from qat.runtime.passes.analysis import (
     DiscriminateResult,
     EqualiseResult,
@@ -363,6 +369,407 @@ class TestRawFormat:
     def test_post_selection_reduces_array_length(self):
         result = self._run_result_transform(with_post_select=True)
         assert len(result) == 7
+
+
+# ---------------------------------------------------------------------------
+# ResultTransform output types — numpy arrays or lists, chosen per acquire
+# ---------------------------------------------------------------------------
+
+_LABELS = {"q0": np.array([0, 1, 1]), "q1": np.array([1, 0, 1])}
+_EQUALISED = {
+    "q0": np.array([1 + 0j, -1 + 0j, -1 + 0j]),
+    "q1": np.array([-1 + 0j, 1 + 0j, -1 + 0j]),
+}
+
+
+def _run_granular_result_transform(
+    results_format: str,
+    results_processing: InlineResultsProcessing | None,
+    assign: list | None,
+) -> dict:
+    """Run ``AssignResultsTransform`` then ``ResultTransform`` over two granular acquires.
+
+    :param results_format: Name of the ``QuantumResultsFormat`` method, ``"binary"`` or
+        ``"raw"``.
+    :param results_processing: The ``results_processing`` of both acquires.
+    :param assign: Value of an Assign named ``"c"`` to return, or ``None`` to return the
+        acquires directly.
+    """
+    acquires = {
+        name: AcquireData(
+            mode=AcquireMode.INTEGRATOR,
+            shape=(3,),
+            physical_channel="ch0",
+            results_processing=results_processing,
+        )
+        for name in _LABELS
+    }
+    package = Executable(
+        programs=[],
+        acquires=acquires,
+        assigns=[] if assign is None else [Assign(name="c", value=assign)],
+        returns=set(_LABELS) if assign is None else {"c"},
+        shots=3,
+    )
+    res_mgr = ResultManager()
+    res_mgr.add(DiscriminateResult(outputs=dict(_LABELS)))
+    res_mgr.add(EqualiseResult(outputs=dict(_EQUALISED)))
+    compiler_config = CompilerConfig(
+        repeats=3, results_format=getattr(QuantumResultsFormat(), results_format)()
+    )
+    acquisitions = AssignResultsTransform().run(dict(_LABELS), package=package)
+    return ResultTransform().run(
+        acquisitions, res_mgr, compiler_config=compiler_config, package=package
+    )
+
+
+@pytest.mark.parametrize(
+    "results_format, expected", [("binary", _LABELS), ("raw", _EQUALISED)]
+)
+class TestResultTypeFollowsAcquire:
+    """The ``NumpyArrays`` flag on each acquire decides whether its results are numpy arrays
+    or lists, whether or not an Assign groups them."""
+
+    @pytest.mark.parametrize(
+        "results_processing", [InlineResultsProcessing.Experiment, None]
+    )
+    def test_numpy_arrays_flag_returns_arrays(
+        self, results_format, expected, results_processing
+    ):
+        result = _run_granular_result_transform(results_format, results_processing, None)
+        for name, value in result.items():
+            assert isinstance(value, np.ndarray)
+            np.testing.assert_array_equal(value, expected[name])
+
+    @pytest.mark.parametrize(
+        "results_processing", [InlineResultsProcessing.Experiment, None]
+    )
+    def test_numpy_arrays_flag_returns_arrays_in_assign(
+        self, results_format, expected, results_processing
+    ):
+        result = _run_granular_result_transform(
+            results_format, results_processing, ["q1", "q0"]
+        )
+        assert len(result["c"]) == 2
+        for value, name in zip(result["c"], ["q1", "q0"], strict=True):
+            assert isinstance(value, np.ndarray)
+            np.testing.assert_array_equal(value, expected[name])
+
+    def test_no_numpy_arrays_flag_returns_lists(self, results_format, expected):
+        result = _run_granular_result_transform(
+            results_format, InlineResultsProcessing.Raw, None
+        )
+        assert result == {name: values.tolist() for name, values in expected.items()}
+
+    def test_no_numpy_arrays_flag_returns_lists_in_assign(self, results_format, expected):
+        result = _run_granular_result_transform(
+            results_format, InlineResultsProcessing.Raw, ["q1", "q0"]
+        )
+        assert result == {"c": [expected["q1"].tolist(), expected["q0"].tolist()]}
+
+    @pytest.mark.parametrize(
+        "results_processing, container",
+        [
+            (InlineResultsProcessing.Experiment, np.ndarray),
+            (InlineResultsProcessing.Raw, list),
+        ],
+    )
+    def test_assign_of_variables_follows_flag(
+        self, results_format, expected, results_processing, container
+    ):
+        result = _run_granular_result_transform(
+            results_format, results_processing, [Variable(name="q1"), Variable(name="q0")]
+        )
+        assert [type(value) for value in result["c"]] == [container, container]
+        np.testing.assert_array_equal(result["c"], [expected["q1"], expected["q0"]])
+
+
+_ONE_SHOT = {
+    "binary": {"q0": np.array([0]), "q1": np.array([1])},
+    "raw": {"q0": np.array([1 + 0j]), "q1": np.array([-1 + 0j])},
+}
+
+
+@pytest.mark.parametrize("results_format", ["binary", "raw"])
+@pytest.mark.parametrize(
+    "assign, expected",
+    [
+        (None, lambda v: {"q0": v["q0"], "q1": v["q1"]}),
+        ("q0", lambda v: {"c": v["q0"]}),
+        (Variable(name="q0"), lambda v: {"c": v["q0"]}),
+        (["q1", "q0"], lambda v: {"c": [[v["q1"]], [v["q0"]]]}),
+    ],
+    ids=["no_assign", "rename", "rename_variable", "assign_list"],
+)
+def test_one_shot_lists_keep_their_shape_only_inside_an_assign(
+    results_format, assign, expected
+):
+    """A one-shot top-level result is a single value, as before, even when an Assign renames
+    it; inside a list in an Assign each entry stays a one-element list."""
+    acquires = {
+        name: AcquireData(
+            mode=AcquireMode.INTEGRATOR,
+            shape=(1,),
+            physical_channel="ch0",
+            results_processing=InlineResultsProcessing.Raw,
+        )
+        for name in ("q0", "q1")
+    }
+    labels = _ONE_SHOT["binary"]
+    package = Executable(
+        programs=[],
+        acquires=acquires,
+        assigns=[] if assign is None else [Assign(name="c", value=assign)],
+        returns=set(labels) if assign is None else {"c"},
+        shots=1,
+    )
+    res_mgr = ResultManager()
+    res_mgr.add(DiscriminateResult(outputs=dict(labels)))
+    res_mgr.add(EqualiseResult(outputs=dict(_ONE_SHOT["raw"])))
+    compiler_config = CompilerConfig(
+        repeats=1, results_format=getattr(QuantumResultsFormat(), results_format)()
+    )
+    acquisitions = AssignResultsTransform().run(dict(labels), package=package)
+    result = ResultTransform().run(
+        acquisitions, res_mgr, compiler_config=compiler_config, package=package
+    )
+    values = {name: value.item() for name, value in _ONE_SHOT[results_format].items()}
+    assert result == expected(values)
+
+
+def test_numpy_scalar_becomes_a_python_scalar():
+    """A numpy scalar result from an acquire without ``NumpyArrays`` becomes a Python
+    scalar."""
+    package = Executable(
+        programs=[],
+        acquires={
+            "q0": AcquireData(
+                mode=AcquireMode.INTEGRATOR,
+                shape=(1,),
+                physical_channel="ch0",
+                results_processing=InlineResultsProcessing.Raw,
+            )
+        },
+        returns={"q0"},
+        shots=1,
+    )
+    res_mgr = ResultManager()
+    res_mgr.add(DiscriminateResult(outputs={"q0": np.array([1])}))
+    result = ResultTransform().run(
+        {"q0": np.int64(1)},
+        res_mgr,
+        compiler_config=CompilerConfig(
+            repeats=1, results_format=QuantumResultsFormat().binary()
+        ),
+        package=package,
+    )
+    assert result == {"q0": 1}
+    assert type(result["q0"]) is int
+
+
+@pytest.mark.parametrize(
+    "results_processing", [InlineResultsProcessing.Experiment, InlineResultsProcessing.Raw]
+)
+def test_squash_binary_result_arrays_squashes_arrays_and_lists(results_processing):
+    """Squashing gives a bit string whether the results stayed numpy arrays or not."""
+    result = _run_granular_result_transform(
+        "squash_binary_result_arrays", results_processing, None
+    )
+    assert result == {"q0": "011", "q1": "101"}
+
+
+def test_reassigned_name_does_not_change_an_earlier_copy():
+    """An assign copied from a name keeps the rule of what the name held at the time."""
+    acquires = {
+        name: AcquireData(
+            mode=AcquireMode.INTEGRATOR,
+            shape=(3,),
+            physical_channel="ch0",
+            results_processing=results_processing,
+        )
+        for name, results_processing in (
+            ("q0", InlineResultsProcessing.Raw),
+            ("q1", InlineResultsProcessing.Experiment),
+        )
+    }
+    package = Executable(
+        programs=[],
+        acquires=acquires,
+        assigns=[
+            Assign(name="c", value=Variable(name="q0")),
+            Assign(name="saved", value=Variable(name="c")),
+            Assign(name="c", value=Variable(name="q1")),
+        ],
+        returns={"saved", "c"},
+        shots=3,
+    )
+    res_mgr = ResultManager()
+    res_mgr.add(DiscriminateResult(outputs=dict(_LABELS)))
+    compiler_config = CompilerConfig(
+        repeats=3, results_format=QuantumResultsFormat().binary()
+    )
+    acquisitions = AssignResultsTransform().run(dict(_LABELS), package=package)
+    result = ResultTransform().run(
+        acquisitions, res_mgr, compiler_config=compiler_config, package=package
+    )
+    assert result["saved"] == _LABELS["q0"].tolist()
+    assert isinstance(result["c"], np.ndarray)
+    np.testing.assert_array_equal(result["c"], _LABELS["q1"])
+
+
+def _run_chained_assign(
+    results_format: str,
+    results_processing: InlineResultsProcessing | None,
+    assigns: list[Assign],
+    post_processing: list | None = None,
+    labels: dict[str, np.ndarray] = _LABELS,
+) -> dict:
+    """Run ``AssignResultsTransform`` then ``ResultTransform`` over two granular acquires
+    with the given assigns, returning the last one.
+
+    :param results_format: Name of the ``QuantumResultsFormat`` method.
+    :param results_processing: The ``results_processing`` of both acquires.
+    :param assigns: The assigns, in order; the name of the last is returned.
+    :param post_processing: The ``post_processing`` of both acquires.
+    :param labels: The discriminated labels of each acquire.
+    """
+    acquires = {
+        name: AcquireData(
+            mode=AcquireMode.INTEGRATOR,
+            shape=(3,),
+            physical_channel="ch0",
+            results_processing=results_processing,
+            post_processing=post_processing or [],
+        )
+        for name in _LABELS
+    }
+    package = Executable(
+        programs=[],
+        acquires=acquires,
+        assigns=assigns,
+        returns={assigns[-1].name},
+        shots=3,
+    )
+    res_mgr = ResultManager()
+    res_mgr.add(DiscriminateResult(outputs=dict(labels)))
+    res_mgr.add(EqualiseResult(outputs=dict(_EQUALISED)))
+    compiler_config = CompilerConfig(
+        repeats=3, results_format=getattr(QuantumResultsFormat(), results_format)()
+    )
+    acquisitions = AssignResultsTransform().run(dict(labels), package=package)
+    return ResultTransform().run(
+        acquisitions, res_mgr, compiler_config=compiler_config, package=package
+    )
+
+
+@pytest.mark.parametrize(
+    "results_format, expected", [("binary", _LABELS), ("raw", _EQUALISED)]
+)
+@pytest.mark.parametrize(
+    "results_processing, container",
+    [
+        (InlineResultsProcessing.Experiment, np.ndarray),
+        (InlineResultsProcessing.Raw, list),
+    ],
+)
+@pytest.mark.parametrize(
+    "reference", ["pair", Variable(name="pair")], ids=["name", "variable"]
+)
+def test_chained_assign_returns_the_values_of_its_acquires(
+    results_format, expected, results_processing, container, reference
+):
+    """An Assign of an Assign returns what its acquires give for the format, equalised IQ
+    for ``raw()`` and labels for ``binary()``, with the type rule of those acquires."""
+    result = _run_chained_assign(
+        results_format,
+        results_processing,
+        [
+            Assign(name="pair", value=["q1", "q0"]),
+            Assign(name="register", value=reference),
+        ],
+    )
+    assert [type(value) for value in result["register"]] == [container, container]
+    np.testing.assert_array_equal(result["register"], [expected["q1"], expected["q0"]])
+
+
+def test_binary_count_of_a_chained_assign_counts_register_bitstrings():
+    """``binary_count()`` of an Assign of an Assign counts the per-shot bitstrings of the
+    acquires it reaches, in the register's order, including states beyond 0 and 1."""
+    result = _run_chained_assign(
+        "binary_count",
+        None,
+        [
+            Assign(name="pair", value=["q1", "q0"]),
+            Assign(name="register", value="pair"),
+        ],
+        post_processing=[Discriminate(output_variable="q", method=_3STATE_METHOD)],
+        labels={"q0": np.array([0, 2, 1]), "q1": np.array([1, 0, 2])},
+    )
+    # Per shot (q1, q0): (1, 0), (0, 2), (2, 1).
+    assert result == {"register": {"10": 1, "02": 1, "21": 1}}
+
+
+def test_binary_count_of_a_chained_assign_keeps_legacy_acquires():
+    """``binary_count()`` of an Assign of an Assign that mixes an ML acquire with a legacy
+    one counts both bits of each shot."""
+    acquires = {
+        "ml": AcquireData(
+            mode=AcquireMode.INTEGRATOR,
+            shape=(3,),
+            physical_channel="ch0",
+            post_processing=[Discriminate(output_variable="ml", method=_2STATE_METHOD)],
+        ),
+        "legacy": AcquireData(
+            mode=AcquireMode.INTEGRATOR, shape=(3,), physical_channel="ch0"
+        ),
+    }
+    package = Executable(
+        programs=[],
+        acquires=acquires,
+        assigns=[
+            Assign(name="pair", value=["ml", "legacy"]),
+            Assign(name="register", value="pair"),
+        ],
+        returns={"register"},
+        shots=3,
+    )
+    results = {"ml": np.array([0, 1, 0]), "legacy": np.array([1.0, -1.0, 1.0])}
+    res_mgr = ResultManager()
+    res_mgr.add(DiscriminateResult(outputs={"ml": results["ml"]}))
+    compiler_config = CompilerConfig(
+        repeats=3, results_format=QuantumResultsFormat().binary_count()
+    )
+    acquisitions = AssignResultsTransform().run(results, package=package)
+    result = ResultTransform().run(
+        acquisitions, res_mgr, compiler_config=compiler_config, package=package
+    )
+    # Legacy values above 0 read as 0 and below 0 as 1.
+    assert result == {"register": {"00": 2, "11": 1}}
+
+
+@pytest.mark.parametrize(
+    "results_format, expected",
+    [
+        ("raw", {"c": [1.0, -1.0, 1.0]}),
+        ("binary_count", {"c": {"0": 2, "1": 1}}),
+    ],
+)
+def test_legacy_builder_package_has_no_assigns_to_read(results_format, expected):
+    """The legacy runtime passes its builder as the package, which has no ``assigns``, so
+    ``ResultTransform`` must not read them outside the granular routes."""
+    package = get_default_echo_hardware(1).create_builder()
+    # LegacyRuntime sets the shots on the builder before the results pipeline runs.
+    package.shots = 3
+    compiler_config = CompilerConfig(
+        repeats=3, results_format=getattr(QuantumResultsFormat(), results_format)()
+    )
+    result = ResultTransform().run(
+        {"c": [1.0, -1.0, 1.0]},
+        ResultManager(),
+        compiler_config=compiler_config,
+        package=package,
+    )
+    assert result == expected
 
 
 # ---------------------------------------------------------------------------

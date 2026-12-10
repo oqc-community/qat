@@ -714,6 +714,9 @@ class ResultTransform(TransformPass):
                 # Build a mapping from each output key to the set of acquire-variable
                 # leaf names that feed it, so that we can check whether any underlying
                 # acquire is an ML discriminate.
+                # This reads each assign's own value, not its sources: a register built
+                # through another assign falls back to binary_count, which keeps the
+                # values of legacy acquires that _label_count_register would drop.
                 assign_value: dict[str, Any] = {a.name: a.value for a in package.assigns}
                 # For a key that IS a direct acquire variable the leaf set is {key}.
                 # For a register key assembled by AssignResultsTransform it is the
@@ -750,31 +753,38 @@ class ResultTransform(TransformPass):
         elif eq_outputs and _results_format_is_raw(compiler_config):
             # raw() with granular pipeline → return equalised complex IQ arrays, but
             # only for variables that actually went through the granular Equalise step.
-            # Legacy acquire variables are left unchanged (already list-converted upstream).
-            # Convert ndarray IQ outputs to plain lists so they are JSON-serialisable,
-            # matching the contract of raw() in the legacy pipeline.
+            # Legacy acquire variables are left unchanged (already handled upstream).
+            # Each assign name mapped to the acquire variables it was built from,
+            # following assigns of assigns, so a register returned through a chain is
+            # handled the same as one that names its acquires directly. Only granular
+            # routes build it: the legacy runtime passes a builder with no assigns.
+            sources = self._assign_sources(package)
             acquisitions = {
-                key: numpy_array_to_list(eq_outputs[key]) if key in eq_outputs else val
-                for key, val in acquisitions.items()
+                key: eq_outputs.get(key, val) for key, val in acquisitions.items()
             }
             # After AssignResultsTransform, outputs may be register names (e.g. "c")
-            # whose assign payload references acquire vars (e.g. "c[0]_0"). Rebuild
-            # those register entries from equalise-stage arrays only when at least one
-            # of the referenced variables is granular.
-            for assign in package.assigns:
-                if assign.name in acquisitions and self._assign_has_granular_var(
-                    assign.value, eq_outputs
+            # whose assign payload references acquire vars (e.g. "c[0]_0"), directly or
+            # through other assigns. Rebuild those register entries from equalise-stage
+            # arrays only when at least one of the acquire variables is granular.
+            for name, source in sources.items():
+                if name in acquisitions and self._assign_has_granular_var(
+                    source, eq_outputs
                 ):
-                    acquisitions[assign.name] = self._resolve_from_equalise(
-                        assign.value, eq_outputs
-                    )
-        # binary() with granular pipeline: acquisitions hold the per-shot integer state
-        # keys from Discriminate — convert to lists for JSON serialisability.
-        # Legacy binary() is handled by InlineResultsProcessingTransform upstream.
-        elif disc_labels and not _results_format_is_raw(compiler_config):
-            # Convert any remaining numpy arrays to plain lists.
+                    acquisitions[name] = self._resolve_from_equalise(source, eq_outputs)
+            # Granular acquires skip numpy_array_to_list upstream, so apply the same rule
+            # here: a result stays an array only if its acquire's results_processing
+            # includes NumpyArrays (Experiment, or unset).
             acquisitions = {
-                key: numpy_array_to_list(val) if isinstance(val, np.ndarray) else val
+                key: self._format_arrays(val, sources.get(key, key), package)
+                for key, val in acquisitions.items()
+            }
+        # binary() with granular pipeline: acquisitions hold the per-shot integer state
+        # keys from Discriminate. Legacy binary() is handled by
+        # InlineResultsProcessingTransform upstream.
+        elif disc_labels and not _results_format_is_raw(compiler_config):
+            sources = self._assign_sources(package)
+            acquisitions = {
+                key: self._format_arrays(val, sources.get(key, key), package)
                 for key, val in acquisitions.items()
             }
 
@@ -818,6 +828,75 @@ class ResultTransform(TransformPass):
         return simplify_target
 
     @staticmethod
+    def _assign_sources(package: Executable) -> dict[str, Any]:
+        """Map each assign name to the acquire variables its value was built from.
+
+        Assigns resolve in order, as :class:`AssignResultsTransform` runs them, so a later
+        reassignment does not change an earlier copy.
+
+        :param package: The executable holding the assigns.
+        :returns: Demapping of assign name to its sources.
+        """
+        sources: dict[str, Any] = {}
+        for assign in package.assigns:
+            sources[assign.name] = ResultTransform._resolve_sources(assign.value, sources)
+        return sources
+
+    @staticmethod
+    def _resolve_sources(value: Any, sources: dict[str, Any]) -> Any:
+        """Replace references to earlier assigns in an assign value with their sources.
+
+        :param value: The assign value: a variable name, a
+            :class:`~qat.ir.instructions.Variable` or a nested list of these.
+        :param sources: The sources of the assigns made so far.
+        :returns: The value, with names in place of variables and earlier assigns
+            expanded.
+        """
+        if isinstance(value, list):
+            return [ResultTransform._resolve_sources(val, sources) for val in value]
+        name = value.name if isinstance(value, Variable) else value
+        if isinstance(name, str):
+            return sources.get(name, name)
+        return value
+
+    @staticmethod
+    def _format_arrays(
+        value: Any, source: Any, package: Executable, in_list: bool = False
+    ) -> Any:
+        """Convert ``value`` by the rule of the acquire it came from.
+
+        :param value: The result built from ``source``.
+        :param source: The acquire variable name ``value`` came from, or a nested list of
+            these, from :meth:`_assign_sources`.
+        :param package: The executable holding the acquires.
+        :param in_list: Whether ``value`` is an entry in a list inside an ``Assign``, which
+            keeps its shape when converted.
+        :returns: The value, with arrays converted where their acquire asks for lists.
+        """
+        if isinstance(source, list):
+            # AssignResultsTransform and _resolve_from_equalise build a value with the
+            # same structure as its assign, so this only guards against a future change
+            # to either: leave a value that does not match unconverted.
+            if not isinstance(value, list) or len(value) != len(source):
+                return value
+            return [
+                ResultTransform._format_arrays(val, src, package, in_list=True)
+                for val, src in zip(value, source, strict=True)
+            ]
+        if not isinstance(source, str) or source not in package.acquires:
+            return value
+        rp = package.acquires[source].results_processing
+        if rp is None:
+            rp = InlineResultsProcessing.Experiment
+        if InlineResultsProcessing.NumpyArrays in rp:
+            return value
+        if isinstance(value, np.ndarray):
+            return value.tolist() if in_list else numpy_array_to_list(value)
+        if isinstance(value, np.generic):
+            return value.item()
+        return value
+
+    @staticmethod
     def _assign_has_granular_var(value: Any, eq_outputs: dict[str, np.ndarray]) -> bool:
         """Return ``True`` if any leaf variable in ``value`` is a granular acquire output.
 
@@ -842,8 +921,8 @@ class ResultTransform(TransformPass):
     def _resolve_from_equalise(value: Any, eq_outputs: dict[str, np.ndarray]) -> Any:
         """Resolve assign payloads using equalise outputs where possible.
 
-        Arrays from the equalise stage are converted to plain Python lists so that the
-        final results remain JSON-serialisable (matching the ``raw()`` contract).
+        Arrays from the equalise stage are returned as numpy arrays;
+        :meth:`_format_arrays` converts them afterwards.
 
         :param value: The assign value, which may be a nested list, tuple index
             reference, variable name string, or :class:`~qat.ir.instructions.Variable`.
@@ -858,9 +937,9 @@ class ResultTransform(TransformPass):
                 return source[value[1]]
             return source
         if isinstance(value, str) and value in eq_outputs:
-            return numpy_array_to_list(eq_outputs[value])
+            return eq_outputs[value]
         if isinstance(value, Variable) and value.name in eq_outputs:
-            return numpy_array_to_list(eq_outputs[value.name])
+            return eq_outputs[value.name]
         return value
 
     @staticmethod
@@ -912,9 +991,9 @@ class ResultTransform(TransformPass):
         :param value: An integer or an iterable of integers representing binary bits.
         :returns: String representation of the binary value(s).
         """
-        if isinstance(value, int):
+        if isinstance(value, int | np.integer):
             return str(value)
-        elif all(isinstance(val, int) for val in value):
+        elif all(isinstance(val, int | np.integer) for val in value):
             return "".join([str(val) for val in value])
 
     @staticmethod
