@@ -277,15 +277,6 @@ def _build_waveforms_for_mode(
         pulse_measure = qubit_payload.get("pulse_measure")
         if isinstance(pulse_measure, dict):
             _append_to_pulse_payload(waveforms, "measure", pulse_measure)
-    elif pulse_key.endswith("cross_resonance") or pulse_key.endswith(
-        "cross_resonance_cancellation"
-    ):
-        target_id = pulse_key.split(".")[0]
-        zx_map = qubit_payload.get("pulse_hw_zx_pi_4")
-        if isinstance(zx_map, dict):
-            zx_pulse = zx_map.get(target_id)
-            if isinstance(zx_pulse, dict):
-                _append_to_pulse_payload(waveforms, "zx_pi_4", zx_pulse)
     elif pulse_key == "reset":
         pulse_reset = qubit_payload.get("ddrop_reset")
         if isinstance(pulse_reset, dict):
@@ -403,12 +394,74 @@ def _resolve_resonator_payload(
     return None
 
 
+def _build_coupling_modes(
+    *, quantum_devices: dict[str, Any], target_payload: dict[str, Any], target_id: str
+) -> list[ModeData]:
+    """Build the cross-resonance modes of ``target_id``, two for each control.
+
+    PuRR splits a coupling across two devices. The control holds the cross-resonance
+    channel, as ``"{target}.cross_resonance"``, and the ZX calibration,
+    ``pulse_hw_zx_pi_4[target]``. The target holds the cancellation channel, as
+    ``"{control}.cross_resonance_cancellation"``. Both tones are at the target's
+    frequency, so in the canonical data the target owns both, as
+    ``"{control}.cross_resonance"`` and ``"{control}.cross_resonance_cancellation"``,
+    with their PuRR channel ids. Both play the control's ZX calibration.
+
+    The controls are those :func:`_get_control_qubit_ids` finds, so the modes match the
+    target's ``rz`` and ZX operations.
+    """
+    target_channels = target_payload.get("pulse_channels")
+    if not isinstance(target_channels, dict):
+        target_channels = {}
+
+    modes: list[ModeData] = []
+    for control_id in _get_control_qubit_ids(target_payload):
+        control_payload = quantum_devices.get(control_id)
+        if not isinstance(control_payload, dict):
+            control_payload = {}
+        control_channels = control_payload.get("pulse_channels")
+        if not isinstance(control_channels, dict):
+            control_channels = {}
+
+        views = {
+            f"{control_id}.cross_resonance": control_channels.get(
+                f"{target_id}.cross_resonance"
+            ),
+            f"{control_id}.cross_resonance_cancellation": target_channels.get(
+                f"{control_id}.cross_resonance_cancellation"
+            ),
+        }
+        waveforms: list[WaveformData] = []
+        zx_map = control_payload.get("pulse_hw_zx_pi_4")
+        zx_pulse = zx_map.get(target_id) if isinstance(zx_map, dict) else None
+        if isinstance(zx_pulse, dict):
+            _append_to_pulse_payload(waveforms, "zx_pi_4", zx_pulse)
+
+        for mode_id, pulse_view in views.items():
+            pulse_channel = (
+                pulse_view.get("pulse_channel") if isinstance(pulse_view, dict) else None
+            )
+            if isinstance(pulse_channel, dict) and isinstance(pulse_channel.get("id"), str):
+                modes.append(
+                    ModeData(
+                        id=mode_id,
+                        channel_id=pulse_channel["id"],
+                        waveform_definitions=tuple(waveforms),
+                    )
+                )
+    return modes
+
+
 def _build_qubit_modes(
     *,
     quantum_devices: dict[str, Any],
     qubit_payload: dict[str, Any],
 ) -> tuple[ModeData, ...]:
-    """Build canonical modes for a qubit and its associated readout resonator."""
+    """Build canonical modes for a qubit and its associated readout resonator.
+
+    The qubit's cross-resonance modes come from :func:`_build_coupling_modes`, so its
+    own PuRR coupling channels are skipped here.
+    """
 
     qubit_id = qubit_payload.get("id")
     if not isinstance(qubit_id, str):
@@ -421,6 +474,10 @@ def _build_qubit_modes(
         for pulse_key, pulse_view in pulse_channels.items():
             if not isinstance(pulse_view, dict):
                 continue
+            if isinstance(pulse_key, str) and pulse_key.endswith(
+                (".cross_resonance", ".cross_resonance_cancellation")
+            ):
+                continue
 
             mode = _build_mode_from_pulse_view(
                 qubit_payload=qubit_payload,
@@ -430,6 +487,14 @@ def _build_qubit_modes(
             )
             if mode is not None:
                 modes.append(mode)
+
+    modes.extend(
+        _build_coupling_modes(
+            quantum_devices=quantum_devices,
+            target_payload=qubit_payload,
+            target_id=qubit_id,
+        )
+    )
 
     resonator_payload = _resolve_resonator_payload(
         qubit_payload=qubit_payload,
@@ -567,9 +632,10 @@ def _build_operations(
     X(π) pulse (``pulse_hw_x_pi`` present in the PuRR payload).
 
     For each coupled target qubit (detected via cross-resonance pulse channels),
-    ZX(±π/4), ECR, and CNOT operations are appended. For each control qubit that
-    drives this qubit (detected via cross-resonance-cancellation channels), ZX
-    cancellation-tone primitives are appended.
+    ``zx_<target>`` (with ±π/4 variants), ``ecr_<target>`` and ``cnot_<target>`` are
+    appended. For each control qubit that drives this qubit (detected via
+    cross-resonance-cancellation channels), the ``zx_pi_4_tones_<control>`` primitive
+    is appended.
 
     :param qubit_payload: PuRR quantum-device payload dict for the qubit.
     :param build_operation_builder: Factory that constructs the operation builder

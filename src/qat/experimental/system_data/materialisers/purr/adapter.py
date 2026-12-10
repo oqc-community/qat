@@ -20,15 +20,20 @@ Current normalisation includes:
 3. Legacy ``default_acquire_mode`` coercion into ``str | None``.
 4. Projection of decoded source graphs into an acyclic structure suitable for
     deterministic DTO validation.
-5. Compatibility rewrite for legacy CR/CRC ownership conventions.
+5. Removal of cross-resonance and cancellation channels to qubits the device lacks.
+6. Rewrite of PuRR's cancellation-channel ids into the ingress ``source.target`` form.
 """
 
+import copy
 from typing import Any
 
 from qat.experimental.system_data.materialisers.errors import SourceValidationError
 from qat.experimental.system_data.materialisers.purr.decoder import (
     decode_jsonpickle_payload,
 )
+from qat.experimental.utils.logging import get_logger
+
+logger = get_logger(__name__)
 
 _REQUIRED_TOP_LEVEL_KEYS = (
     "quantum_devices",
@@ -135,136 +140,105 @@ def _normalise_default_acquire_mode(normalised_payload: dict[str, Any]) -> None:
     )
 
 
-def _normalise_legacy_crc_ownership(normalised_payload: dict[str, Any]) -> None:
-    """Normalise CR/CRC ownership into target-owned CRC form.
+_CR_CRC_KEY_SUFFIXES = (".cross_resonance", ".cross_resonance_cancellation")
 
-    Legacy payloads may encode CRC channels on the control/source device under
-    ``"{target}.cross_resonance_cancellation"`` with channel id
-    ``"{source}.{target}.cross_resonance_cancellation"``.
 
-    The current ingress contract expects CRC ownership on the target device
-    under ``"{control}.cross_resonance_cancellation"`` while preserving the same
-    channel id. This normaliser also synthesises missing CRC counterparts from CR
-    mappings.
+def _drop_cr_crc_channels_to_absent_qubits(normalised_payload: dict[str, Any]) -> None:
+    """Remove cross-resonance and cancellation channels to qubits the device lacks.
 
-    It removes only CRC entries whose key/id pairing is parseable but matches
-    neither the canonical target-owned form nor the legacy source-owned form.
-    Other malformed payload shapes (for example missing/non-dict
-    ``pulse_channel``, missing/non-string ``id``, or non-3-part ids) are left
-    unchanged for downstream validators.
+    A calibration can hold a channel keyed ``"{peer}.cross_resonance"`` or
+    ``"{peer}.cross_resonance_cancellation"`` for a peer that is not among its quantum
+    devices. The peer's half of the coupling, which lives on the peer, is missing too, so
+    nothing can play on the channel. Each removal is logged, as it points to an
+    inconsistent calibration.
+    """
+    quantum_devices = normalised_payload.get("quantum_devices")
+    if not isinstance(quantum_devices, dict):
+        return
+    for device_id, device_payload in quantum_devices.items():
+        if not isinstance(device_payload, dict):
+            continue
+        pulse_channels = device_payload.get("pulse_channels")
+        if not isinstance(pulse_channels, dict):
+            continue
+        absent = [
+            key
+            for key in pulse_channels
+            if isinstance(key, str)
+            and key.endswith(_CR_CRC_KEY_SUFFIXES)
+            and key.split(".")[0] not in quantum_devices
+        ]
+        if absent:
+            logger.warning(
+                "Dropping pulse channels on '%s' to qubits not in the calibration: %s.",
+                device_id,
+                ", ".join(absent),
+            )
+        for key in absent:
+            del pulse_channels[key]
+
+
+def _normalise_crc_channel_ids(normalised_payload: dict[str, Any]) -> None:
+    """Rewrite PuRR's cancellation-channel ids into the ingress ``source.target`` form.
+
+    PuRR creates the cancellation channel of a ``control`` → ``target`` coupling on the
+    target, keyed ``"{control}.cross_resonance_cancellation"``, and names it after its
+    owner first: ``"{target}.{control}.cross_resonance_cancellation"``. The ingress
+    contract, like the cross-resonance channel's id, puts the control first. The entry
+    stays on the target; only its id changes.
+
+    Entries already in the ingress form are kept. Parseable ids that name a different
+    pair are removed. Other malformed shapes are left for the validators.
     """
 
     quantum_devices = normalised_payload.get("quantum_devices")
     if not isinstance(quantum_devices, dict):
         return
 
-    # Each entry is (source_id, old_key, target_id, pulse_view); target_id=None means removal only.
-    deferred: list[tuple[str, str, str | None, dict[str, Any] | None]] = []
-    cr_pairs: set[tuple[str, str]] = set()
-
-    def _ensure_target_entry(
-        *,
-        source_id: str,
-        target_id: str,
-        pulse_view: dict[str, Any],
-    ) -> None:
-        target_payload = quantum_devices.get(target_id)
-        if not isinstance(target_payload, dict):
-            target_payload = {"id": target_id, "pulse_channels": {}}
-            quantum_devices[target_id] = target_payload
-
-        target_channels = target_payload.get("pulse_channels")
-        if not isinstance(target_channels, dict):
-            target_channels = {}
-            target_payload["pulse_channels"] = target_channels
-
-        target_key = f"{source_id}.cross_resonance_cancellation"
-        target_channels.setdefault(target_key, pulse_view)
-
-    for source_id, source_payload in quantum_devices.items():
-        if not isinstance(source_payload, dict):
+    for device_id, device_payload in quantum_devices.items():
+        if not isinstance(device_payload, dict):
             continue
-
-        pulse_channels = source_payload.get("pulse_channels")
+        pulse_channels = device_payload.get("pulse_channels")
         if not isinstance(pulse_channels, dict):
             continue
 
-        for old_key, pulse_view in pulse_channels.items():
-            if not (isinstance(old_key, str) and isinstance(pulse_view, dict)):
+        malformed: list[str] = []
+        for key, pulse_view in pulse_channels.items():
+            if not (
+                isinstance(key, str)
+                and key.endswith(".cross_resonance_cancellation")
+                and isinstance(pulse_view, dict)
+            ):
                 continue
-
-            if old_key.endswith(".cross_resonance"):
-                key_peer = old_key.split(".")[0]
-                if key_peer != source_id:
-                    cr_pairs.add((source_id, key_peer))
-                continue
-
-            if not old_key.endswith(".cross_resonance_cancellation"):
-                continue
-
             pulse_channel = pulse_view.get("pulse_channel")
             if not isinstance(pulse_channel, dict):
                 continue
-
             pulse_channel_id = pulse_channel.get("id")
             if not isinstance(pulse_channel_id, str):
                 continue
-
             id_parts = pulse_channel_id.split(".")
-            if len(id_parts) != 3:
-                continue
-            id_source, id_target, id_suffix = id_parts
-            if id_suffix != "cross_resonance_cancellation":
+            if len(id_parts) != 3 or id_parts[2] != "cross_resonance_cancellation":
                 continue
 
-            key_peer = old_key.split(".")[0]
-
-            # Already in canonical target-owned form.
-            if source_id == id_target and key_peer == id_source:
+            control_id = key.split(".")[0]
+            if id_parts[:2] == [control_id, device_id]:
                 continue
-
-            # Legacy source-owned form to rewrite.
-            if source_id == id_source and key_peer == id_target:
-                deferred.append((source_id, old_key, id_target, pulse_view))
+            if id_parts[:2] == [device_id, control_id]:
+                pulse_channel["id"] = (
+                    f"{control_id}.{device_id}.cross_resonance_cancellation"
+                )
                 continue
+            malformed.append(key)
 
-            # Malformed CRC mapping that matches neither canonical nor legacy forms.
-            deferred.append((source_id, old_key, None, None))
-
-    for source_id, old_key, target_id, pulse_view in deferred:
-        if target_id is not None:
-            _ensure_target_entry(
-                source_id=source_id,
-                target_id=target_id,
-                pulse_view=pulse_view,
+        if malformed:
+            logger.warning(
+                "Dropping cancellation channels on '%s' whose id names another "
+                "coupling: %s.",
+                device_id,
+                ", ".join(malformed),
             )
-        source_payload = quantum_devices.get(source_id)
-        if not isinstance(source_payload, dict):
-            continue
-        source_channels = source_payload.get("pulse_channels")
-        if isinstance(source_channels, dict):
-            source_channels.pop(old_key, None)
-
-    for source_id, target_id in sorted(cr_pairs):
-        source_payload = quantum_devices.get(source_id)
-        if not isinstance(source_payload, dict):
-            continue
-        source_channels = source_payload.get("pulse_channels")
-        if not isinstance(source_channels, dict):
-            continue
-
-        cr_key = f"{target_id}.cross_resonance"
-        cr_view = source_channels.get(cr_key)
-        if not isinstance(cr_view, dict):
-            continue
-        cr_channel = cr_view.get("pulse_channel")
-        if not isinstance(cr_channel, dict):
-            continue
-
-        crc_channel = dict(cr_channel)
-        crc_channel["id"] = f"{source_id}.{target_id}.cross_resonance_cancellation"
-        crc_view = {"pulse_channel": crc_channel}
-        _ensure_target_entry(source_id=source_id, target_id=target_id, pulse_view=crc_view)
+        for key in malformed:
+            del pulse_channels[key]
 
 
 def _build_reference_stub(node: Any) -> Any:
@@ -495,10 +469,14 @@ def adapt_purr_payload(
             extra_reduce_target_suffixes=extra_reduce_target_suffixes,
         )
     else:
-        decoded = dict(payload)
+        # The normalisers below change the device and channel mappings in place, so they
+        # must not share them with the caller. deepcopy keeps shared nodes shared, so
+        # the acyclic projection sees the same structure.
+        decoded = copy.deepcopy(payload)
 
     normalised = _normalise_top_level(decoded)
-    _normalise_legacy_crc_ownership(normalised)
+    _drop_cr_crc_channels_to_absent_qubits(normalised)
+    _normalise_crc_channel_ids(normalised)
     acyclic_payload = _project_acyclic_payload(node=normalised)
     if source_hint is not None:
         acyclic_payload.setdefault("_adapter_source_hint", source_hint)

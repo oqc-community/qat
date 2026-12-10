@@ -2,6 +2,7 @@
 # Copyright (c) 2026 Oxford Quantum Circuits Ltd
 
 import copy
+import json
 from math import pi
 
 import pytest
@@ -12,6 +13,7 @@ from qat.experimental.system_data.canonical.schema import (
     OperationReferenceStepData,
     ResetData,
 )
+from qat.experimental.system_data.materialisers.boundary import materialise
 from qat.experimental.system_data.materialisers.errors import (
     MaterialisationConsistencyError,
     MaterialisationIntegrityError,
@@ -70,6 +72,8 @@ from qat.experimental.waveforms.shapes.setup_hold import SetupHoldWaveformShape
 from qat.experimental.waveforms.shapes.sinusoidal import SinusoidalWaveformShape
 from qat.experimental.waveforms.shapes.soft_square import SoftSquareWaveformShape
 from qat.experimental.waveforms.shapes.square import SquareWaveformShape
+from qat.purr.backends.echo import get_default_echo_hardware
+from qat.purr.compiler.devices import ChannelType
 
 
 def _synthetic_quantum_devices():
@@ -381,18 +385,9 @@ def test_build_operations_adds_topology_derived_operations_with_target_owned_crc
     target_operation_ids = {operation.id for operation in target_operations}
 
     assert {
-        "zx_q1",
-        "ecr_q1",
-        "cnot_q1",
-        "zx_q2",
-        "ecr_q2",
-        "cnot_q2",
+        f"{op}_{target}" for op in ("zx", "ecr", "cnot") for target in ("q1", "q2")
     }.issubset(control_operation_ids)
-
-    assert {
-        "zx_pi_4_cancellation_q0",
-        "zx_neg_pi_4_cancellation_q0",
-    }.issubset(target_operation_ids)
+    assert "zx_pi_4_tones_q0" in target_operation_ids
 
 
 def test_build_operations_omits_x_pi_and_direct_x_pi_variants_when_uncalibrated():
@@ -586,7 +581,6 @@ def test_qubit_waveform_and_mode_helpers_cover_additional_branches():
 
     assert len(_build_waveforms_for_mode(qubit_payload, "second_state", {})) == 2
     assert len(_build_waveforms_for_mode(qubit_payload, "measure", {})) == 1
-    assert len(_build_waveforms_for_mode(qubit_payload, "q1.cross_resonance", {})) == 1
     assert len(_build_waveforms_for_mode(qubit_payload, "reset", {}, is_readout=False)) == 1
     assert len(_build_waveforms_for_mode(qubit_payload, "reset", {}, is_readout=True)) == 1
     assert (
@@ -1354,3 +1348,187 @@ def test_signal_path_builders_skip_malformed_entries_and_missing_references():
     )
     assert [channel.id for channel in channels] == ["ch_missing_top", "ch_good"]
     assert all(channel.oscillator_reference is None for channel in channels)
+
+
+def _cross_resonance_devices() -> dict:
+    """Q0 drives q1.
+
+    Each direction has its own ZX calibration, so a test can tell them apart.
+    """
+    return {
+        "q0": {
+            "id": "q0",
+            "index": 0,
+            "pulse_channels": {
+                "drive": {"pulse_channel": {"id": "q0.drive"}},
+                "q1.cross_resonance": {"pulse_channel": {"id": "q0.q1.cross_resonance"}},
+            },
+            "pulse_hw_zx_pi_4": {
+                "q1": {"shape": "square", "width": 10e-9, "amp": 0.2, "phase": 0.5}
+            },
+        },
+        "q1": {
+            "id": "q1",
+            "index": 1,
+            "pulse_channels": {
+                "drive": {"pulse_channel": {"id": "q1.drive"}},
+                "q0.cross_resonance_cancellation": {
+                    "pulse_channel": {"id": "q0.q1.cross_resonance_cancellation"}
+                },
+            },
+            "pulse_hw_zx_pi_4": {"q0": {"shape": "square", "width": 30e-9, "amp": 0.9}},
+        },
+    }
+
+
+def _modes_by_id(devices: dict, qubit_id: str) -> dict:
+    modes = _build_qubit_modes(quantum_devices=devices, qubit_payload=devices[qubit_id])
+    return {mode.id: mode for mode in modes}
+
+
+def test_cross_resonance_mode_is_owned_by_target():
+    """In the CR model the target owns the frames of the coupling: q0's CR channel to q1
+    becomes q1's mode ``q0.cross_resonance``, with the same channel id."""
+    devices = _cross_resonance_devices()
+    q0_modes = _modes_by_id(devices, "q0")
+    q1_modes = _modes_by_id(devices, "q1")
+
+    assert not any("cross_resonance" in mode_id for mode_id in q0_modes)
+    assert q1_modes["q0.cross_resonance"].channel_id == "q0.q1.cross_resonance"
+    assert (
+        q1_modes["q0.cross_resonance_cancellation"].channel_id
+        == "q0.q1.cross_resonance_cancellation"
+    )
+
+
+@pytest.mark.parametrize(
+    "mode_id", ["q0.cross_resonance", "q0.cross_resonance_cancellation"]
+)
+def test_cr_and_crc_waveforms_use_control_calibration(mode_id):
+    """Both tones use the control's ZX calibration toward the target, not the target's
+    calibration in the other direction."""
+    mode = _modes_by_id(_cross_resonance_devices(), "q1")[mode_id]
+    waveforms = {waveform.id: waveform for waveform in mode.waveform_definitions}
+
+    assert waveforms["zx_pi_4"].width == 10_000
+    assert waveforms["zx_pi_4"].amp == 0.2
+
+
+def test_cross_resonance_modes_without_zx_calibration_have_no_waveforms():
+    """A coupling with no ZX calibration still gives the target both modes."""
+    devices = _cross_resonance_devices()
+    del devices["q0"]["pulse_hw_zx_pi_4"]
+    q1_modes = _modes_by_id(devices, "q1")
+
+    assert q1_modes["q0.cross_resonance"].waveform_definitions == ()
+    assert q1_modes["q0.cross_resonance_cancellation"].waveform_definitions == ()
+
+
+def _couple(devices: dict, control: str, target: str, amp: float) -> None:
+    """Add a ``control`` → ``target`` coupling, with the ZX amplitude ``amp``."""
+    devices[control]["pulse_channels"][f"{target}.cross_resonance"] = {
+        "pulse_channel": {"id": f"{control}.{target}.cross_resonance"}
+    }
+    devices[control].setdefault("pulse_hw_zx_pi_4", {})[target] = {
+        "shape": "square",
+        "width": 10e-9,
+        "amp": amp,
+    }
+    devices[target]["pulse_channels"][f"{control}.cross_resonance_cancellation"] = {
+        "pulse_channel": {"id": f"{control}.{target}.cross_resonance_cancellation"}
+    }
+
+
+def _coupling_modes(devices: dict, qubit_id: str) -> dict:
+    return {
+        mode_id: mode
+        for mode_id, mode in _modes_by_id(devices, qubit_id).items()
+        if "cross_resonance" in mode_id
+    }
+
+
+def test_coupling_both_ways_gives_each_qubit_its_incoming_modes():
+    """Each qubit owns the modes of the coupling it is the target of, and each PuRR channel
+    is used by exactly one qubit."""
+    devices = _cross_resonance_devices()
+    _couple(devices, "q1", "q0", amp=0.4)
+    q0_modes = _coupling_modes(devices, "q0")
+    q1_modes = _coupling_modes(devices, "q1")
+
+    assert set(q0_modes) == {"q1.cross_resonance", "q1.cross_resonance_cancellation"}
+    assert set(q1_modes) == {"q0.cross_resonance", "q0.cross_resonance_cancellation"}
+    channels = [mode.channel_id for mode in (*q0_modes.values(), *q1_modes.values())]
+    assert len(channels) == len(set(channels)) == 4
+
+
+def test_target_with_two_controls_takes_each_controls_calibration():
+    """A target with two controls owns two pairs of modes, each with its own control's ZX
+    calibration."""
+    devices = {
+        **_cross_resonance_devices(),
+        "q2": {"id": "q2", "index": 2, "pulse_channels": {}},
+    }
+    _couple(devices, "q0", "q2", amp=0.3)
+    _couple(devices, "q1", "q2", amp=0.7)
+    q2_modes = _coupling_modes(devices, "q2")
+
+    assert len(q2_modes) == 4
+    for control, amp in (("q0", 0.3), ("q1", 0.7)):
+        for suffix in ("cross_resonance", "cross_resonance_cancellation"):
+            (waveform,) = q2_modes[f"{control}.{suffix}"].waveform_definitions
+            assert waveform.amp == amp
+
+
+def test_cross_resonance_channel_without_cancellation_gives_no_modes():
+    """The target's cancellation channels name its controls, so a control's CR channel with
+    no cancellation channel on the target gives the target no coupling modes."""
+    devices = _cross_resonance_devices()
+    del devices["q1"]["pulse_channels"]["q0.cross_resonance_cancellation"]
+    assert _coupling_modes(devices, "q1") == {}
+
+
+@pytest.mark.parametrize("control_payload", [None, {"id": "q0"}])
+def test_control_without_channels_gives_only_the_cancellation_mode(control_payload):
+    """A control missing from the devices, or with no pulse channels, has no CR channel to
+    give, so the target keeps only its cancellation mode, with no waveforms."""
+    devices = _cross_resonance_devices()
+    if control_payload is None:
+        del devices["q0"]
+    else:
+        devices["q0"] = control_payload
+    modes = _coupling_modes(devices, "q1")
+    assert set(modes) == {"q0.cross_resonance_cancellation"}
+    assert modes["q0.cross_resonance_cancellation"].waveform_definitions == ()
+
+
+def test_incoming_cross_resonance_view_without_channel_is_skipped():
+    """A control's CR view with no pulse channel gives the target no CR mode."""
+    devices = _cross_resonance_devices()
+    devices["q0"]["pulse_channels"]["q1.cross_resonance"] = {"pulse_channel": {}}
+    assert "q0.cross_resonance" not in _modes_by_id(devices, "q1")
+
+
+def test_purr_model_target_tones_use_their_own_channels():
+    """From a PuRR model, the target's CR mode is the control's CR channel and its
+    cancellation mode is PuRR's cancellation channel on the target, each with its own port
+    and scale."""
+    hw = get_default_echo_hardware(2, connectivity=[(0, 1)])
+    control, target = hw.get_qubit(0), hw.get_qubit(1)
+    cr = control.get_pulse_channel(ChannelType.cross_resonance, [target])
+    crc = target.get_pulse_channel(ChannelType.cross_resonance_cancellation, [control])
+    cr.scale, crc.scale = 0.25, 0.75
+
+    data = materialise(source_payload=json.loads(hw.get_calibration()))
+
+    channels = {channel.id: channel for channel in data.channels}
+    q1_modes = {
+        mode.id: mode for mode in next(q for q in data.qubits if q.id == "Q1").modes
+    }
+    tones = {
+        mode_id: channels[q1_modes[mode_id].channel_id]
+        for mode_id in ("Q0.cross_resonance", "Q0.cross_resonance_cancellation")
+    }
+    assert {mode_id: (c.port_id, c.scale) for mode_id, c in tones.items()} == {
+        "Q0.cross_resonance": (cr.physical_channel.full_id(), 0.25),
+        "Q0.cross_resonance_cancellation": (crc.physical_channel.full_id(), 0.75),
+    }

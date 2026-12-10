@@ -61,9 +61,8 @@ from qat.experimental.system_data.materialisers.operations.defaults import (
     make_x_pi_operation,
     make_y_gate,
     make_z_gate,
-    make_zx_neg_pi_4_cancellation_operation,
     make_zx_operation,
-    make_zx_pi_4_cancellation_operation,
+    make_zx_pi_4_tones_operation,
 )
 from qat.model.loaders.purr import EchoModelLoader
 
@@ -102,10 +101,8 @@ def _coupling_ids(target: str) -> frozenset[str]:
     return frozenset({f"zx_{target}", f"ecr_{target}", f"cnot_{target}"})
 
 
-def _cancellation_ids(control: str) -> frozenset[str]:
-    return frozenset(
-        {f"zx_pi_4_cancellation_{control}", f"zx_neg_pi_4_cancellation_{control}"}
-    )
+def _target_ids(control: str) -> frozenset[str]:
+    return frozenset({f"zx_pi_4_tones_{control}"})
 
 
 # ── Cross-gate parametrized sweeps ────────────────────────────────────────────
@@ -311,16 +308,12 @@ class TestRzGate:
         return make_rz_gate()
 
     @pytest.fixture(scope="class")
-    def op_coupled(self):
-        return make_rz_gate(own_qubit_id="q0", coupled_qubit_ids=("q1",))
+    def op_one_control(self):
+        return make_rz_gate(control_qubit_ids=("q1",))
 
     @pytest.fixture(scope="class")
-    def op_two_coupled(self):
-        return make_rz_gate(own_qubit_id="q0", coupled_qubit_ids=("q1", "q2"))
-
-    @pytest.fixture(scope="class")
-    def op_no_own_id(self):
-        return make_rz_gate(coupled_qubit_ids=("q1",))
+    def op_two_controls(self):
+        return make_rz_gate(control_qubit_ids=("q1", "q2"))
 
     def test_fires_drive_mode_as_phase_shift(self, op):
         """Verify that the bare rz gate emits a single drive-mode
@@ -338,43 +331,25 @@ class TestRzGate:
         assert isinstance(p.default_value, OperationNamedConstantData)
         assert p.default_value.name == "pi"
 
-    def test_coupled_qubit_adds_crc_and_cr_shifts(self, op_coupled):
-        """Verify that rz with one coupled qubit includes drive, CRC, and cross-qubit CR
-        phase shifts."""
-        drive, crc, cr = op_coupled.variants[0].operation_steps
-        assert isinstance(drive, PhaseShiftOperationStepData)
-        assert drive.mode_ref == OperationModeReferenceData(mode_id="drive")
-        assert isinstance(crc, PhaseShiftOperationStepData)
-        assert crc.mode_ref == OperationModeReferenceData(
-            mode_id="q1.cross_resonance_cancellation"
-        )
-        assert isinstance(cr, PhaseShiftOperationStepData)
-        assert cr.mode_ref == OperationModeReferenceData(
-            mode_id="q0.cross_resonance", qubit_id="q1"
-        )
+    def test_control_adds_its_cr_and_crc_shifts(self, op_one_control):
+        """Verify that a control qubit adds phase shifts on the CR and CRC modes it drives
+        this qubit through, both owned by this qubit."""
+        modes = [step.mode_ref for step in op_one_control.variants[0].operation_steps]
+        assert modes == [
+            OperationModeReferenceData(mode_id="drive"),
+            OperationModeReferenceData(mode_id="q1.cross_resonance"),
+            OperationModeReferenceData(mode_id="q1.cross_resonance_cancellation"),
+        ]
 
-    def test_two_coupled_qubits_step_count(self, op_two_coupled):
-        """Verify that rz with two coupled qubits emits 5 steps: drive + 2×(CRC + CR)."""
-        # drive + 2*(CRC + CR) = 5 steps
-        steps = op_two_coupled.variants[0].operation_steps
-        assert len(steps) == 5
-        assert steps[0].mode_ref == OperationModeReferenceData(mode_id="drive")
+    def test_two_controls_step_count(self, op_two_controls):
+        """Verify that rz with two controls emits 5 steps: drive + 2×(CR + CRC)."""
+        assert len(op_two_controls.variants[0].operation_steps) == 5
 
-    def test_all_steps_are_phase_shifts(self, op_two_coupled):
-        """Verify that every step in a topology-aware rz variant is a
-        PhaseShiftOperationStepData."""
-        for step in op_two_coupled.variants[0].operation_steps:
+    def test_all_steps_are_local_phase_shifts(self, op_two_controls):
+        """Verify that every step is a phase shift on a mode of the owning qubit."""
+        for step in op_two_controls.variants[0].operation_steps:
             assert isinstance(step, PhaseShiftOperationStepData)
-
-    def test_without_own_qubit_id_omits_cr_shifts(self, op_no_own_id):
-        """Verify that omitting own_qubit_id suppresses the cross-qubit CR shift, leaving
-        only drive and CRC."""
-        steps = op_no_own_id.variants[0].operation_steps
-        # drive + CRC only (no cross-qubit CR without own_qubit_id)
-        assert len(steps) == 2
-        assert steps[1].mode_ref == OperationModeReferenceData(
-            mode_id="q1.cross_resonance_cancellation"
-        )
+            assert step.mode_ref.qubit_id is None
 
 
 # ── Rx gate ───────────────────────────────────────────────────────────────────
@@ -731,36 +706,42 @@ class TestZxOperation:
         assert op.kind == "primitive"
         assert op.interface == "private"
 
-    def test_pi_4_variant_steps(self, op):
-        """Verify the π/4 variant: sync → CR pulse → cancellation-tone reference → sync,
-        with the syncs covering both qubits' drive."""
-        sync_pre, pulse, cancel_ref, sync_post = op.variants[0].operation_steps
+    def test_pi_4_variant_plays_the_target_tones(self, op):
+        """Verify the π/4 variant: sync → the tones on the target → sync, the syncs covering
+        both qubits' drive and both tones."""
+        sync_pre, tones, sync_post = op.variants[0].operation_steps
         assert isinstance(sync_pre, SyncOperationStepData)
         assert sync_pre.mode_refs == frozenset(
             {
                 OperationModeReferenceData(mode_id="drive"),
                 OperationModeReferenceData(mode_id="drive", qubit_id="q1"),
-                OperationModeReferenceData(mode_id="q1.cross_resonance", qubit_id="q0"),
+                OperationModeReferenceData(mode_id="q0.cross_resonance", qubit_id="q1"),
                 OperationModeReferenceData(
                     mode_id="q0.cross_resonance_cancellation", qubit_id="q1"
                 ),
             }
         )
-        assert isinstance(pulse, PulseOperationStepData)
-        assert pulse.mode_id == "q1.cross_resonance"
-        assert pulse.waveform_definition == "zx_pi_4"
-        assert isinstance(cancel_ref, OperationReferenceStepData)
-        assert cancel_ref.operation_id == "zx_pi_4_cancellation_q0"
-        assert cancel_ref.qubit_id == "q1"
-        assert isinstance(sync_post, SyncOperationStepData)
-        assert sync_post.mode_refs == sync_pre.mode_refs
+        assert tones == OperationReferenceStepData(
+            operation_id="zx_pi_4_tones_q0", qubit_id="q1"
+        )
+        assert sync_post == sync_pre
 
-    def test_neg_pi_4_variant_uses_neg_waveform(self, op):
-        """Verify that the −π/4 variant references the zx_neg_pi_4 waveform and matching
-        cancellation op."""
-        _, pulse, cancel_ref, _ = op.variants[1].operation_steps
-        assert pulse.waveform_definition == "zx_neg_pi_4"
-        assert cancel_ref.operation_id == "zx_neg_pi_4_cancellation_q0"
+    def test_neg_pi_4_variant_is_pi_4_between_pi_shifts(self, op):
+        """Verify the −π/4 variant plays the π/4 steps with a π phase shift on both of the
+        target's tone modes before and after, so the tones are inverted and the frames end
+        where they started."""
+        shifts = tuple(
+            PhaseShiftOperationStepData(
+                mode_ref=OperationModeReferenceData(mode_id=mode_id, qubit_id="q1"),
+                phase=OperationNamedConstantData(name="pi"),
+            )
+            for mode_id in ("q0.cross_resonance", "q0.cross_resonance_cancellation")
+        )
+        assert op.variants[1].operation_steps == (
+            *shifts,
+            *op.variants[0].operation_steps,
+            *shifts,
+        )
 
     def test_fallback_variant_is_error(self, op):
         """Verify that the unconditional fallback contains an ErrorOperationStepData
@@ -772,31 +753,25 @@ class TestZxOperation:
         assert step.error_type == "NotImplementedError"
 
 
-class TestZxCancellationOperations:
-    @pytest.fixture(scope="class")
-    def pi_4_op(self):
-        return make_zx_pi_4_cancellation_operation(control_qubit_id="q0")
-
-    @pytest.fixture(scope="class")
-    def neg_pi_4_op(self):
-        return make_zx_neg_pi_4_cancellation_operation(control_qubit_id="q0")
-
-    def test_pi_4_cancellation_properties(self, pi_4_op):
-        """Verify the ZX(π/4) cancellation tone: id, private interface, CR-cancellation
-        mode, and waveform."""
-        assert pi_4_op.id == "zx_pi_4_cancellation_q0"
-        assert pi_4_op.interface == "private"
-        (step,) = pi_4_op.variants[0].operation_steps
-        assert isinstance(step, PulseOperationStepData)
-        assert step.mode_id == "q0.cross_resonance_cancellation"
-        assert step.waveform_definition == "zx_pi_4"
-
-    def test_neg_pi_4_cancellation_uses_neg_waveform(self, neg_pi_4_op):
-        """Verify that the ZX(−π/4) cancellation tone references the zx_neg_pi_4
-        waveform."""
-        assert neg_pi_4_op.id == "zx_neg_pi_4_cancellation_q0"
-        (step,) = neg_pi_4_op.variants[0].operation_steps
-        assert step.waveform_definition == "zx_neg_pi_4"
+class TestZxTonesOperation:
+    def test_tones_play_on_the_target_modes(self):
+        """The target owns the tones: the zx_pi_4 waveform on its CR and CRC modes for the
+        control."""
+        op = make_zx_pi_4_tones_operation(control_qubit_id="q0")
+        assert (op.id, op.kind, op.interface) == (
+            "zx_pi_4_tones_q0",
+            "primitive",
+            "private",
+        )
+        (variant,) = op.variants
+        assert variant.operation_steps == (
+            PulseOperationStepData(
+                mode_id="q0.cross_resonance", waveform_definition="zx_pi_4"
+            ),
+            PulseOperationStepData(
+                mode_id="q0.cross_resonance_cancellation", waveform_definition="zx_pi_4"
+            ),
+        )
 
 
 class TestEcrOperation:
@@ -912,12 +887,11 @@ class TestDefaultOperationBuilder:
         }
         assert {op.id for op in full_ops} == expected
 
-    def test_make_rz_gate_passes_topology(self):
-        """Verify that make_rz_gate() on a topologically-configured builder includes the CRC
-        and CR phase shifts."""
-        builder = DefaultOperationBuilder(qubit_id="q0", coupled_qubit_ids=("q1",))
+    def test_make_rz_gate_passes_controls(self):
+        """Verify that make_rz_gate() shifts the CR and CRC modes of each control."""
+        builder = DefaultOperationBuilder(qubit_id="q0", control_qubit_ids=("q1",))
         op = builder.make_rz_gate()
-        assert len(op.variants[0].operation_steps) == 3  # drive + CRC + CR
+        assert len(op.variants[0].operation_steps) == 3  # drive + CR + CRC
 
     def test_make_x_propagates_has_x_pi_false(self, builder_no_x_pi):
         """The builder passes has_x_pi=False to make_x_gate: two X_pi_2 only."""
@@ -1070,32 +1044,25 @@ class TestDefaultOperations:
         assert "cnot_q1" in public_ids
         assert {"zx_q1", "ecr_q1"} <= private_ids
 
-    def test_z_gate_includes_crc_and_cr_shifts(self, ops_coupled):
-        """Verify that the rz operation in a coupled set contains drive, CRC, and cross-
-        qubit CR modes."""
-        z_gate = next(op for op in ops_coupled if op.id == "rz")
+    def test_z_gate_on_target_includes_cr_and_crc_shifts(self, ops_as_target):
+        """Verify that rz on a target shifts its drive and the CR and CRC modes of its
+        control, all owned by the target."""
+        z_gate = next(op for op in ops_as_target if op.id == "rz")
         mode_refs = [s.mode_ref for s in z_gate.variants[0].operation_steps]
-        assert OperationModeReferenceData(mode_id="drive") in mode_refs
-        assert (
-            OperationModeReferenceData(mode_id="q1.cross_resonance_cancellation")
-            in mode_refs
-        )
-        assert (
-            OperationModeReferenceData(mode_id="q0.cross_resonance", qubit_id="q1")
-            in mode_refs
-        )
+        assert mode_refs == [
+            OperationModeReferenceData(mode_id="drive"),
+            OperationModeReferenceData(mode_id="q0.cross_resonance"),
+            OperationModeReferenceData(mode_id="q0.cross_resonance_cancellation"),
+        ]
 
-    def test_as_target_adds_cancellation_ops(self, ops_as_target):
-        """Verify that control_qubit_ids appends the expected ZX cancellation-tone
-        operations."""
-        assert {op.id for op in ops_as_target} == _SINGLE_QUBIT_ALL_IDS | _cancellation_ids(
-            "q0"
-        )
+    def test_as_target_adds_zx_tones(self, ops_as_target):
+        """Verify that control_qubit_ids appends the ZX tones for each control."""
+        assert {op.id for op in ops_as_target} == _SINGLE_QUBIT_ALL_IDS | _target_ids("q0")
 
-    def test_cancellation_ops_are_private(self, ops_as_target):
-        """Verify that all ZX cancellation-tone operations have a private interface."""
+    def test_zx_tones_are_private(self, ops_as_target):
+        """Verify that the target's ZX tones have a private interface."""
         for op in ops_as_target:
-            if "cancellation" in op.id:
+            if op.id in _target_ids("q0"):
                 assert op.interface == "private"
 
     def test_multiple_couplings(self):
@@ -1108,7 +1075,7 @@ class TestDefaultOperations:
             _SINGLE_QUBIT_ALL_IDS
             | _coupling_ids("q1")
             | _coupling_ids("q2")
-            | _cancellation_ids("q3")
+            | _target_ids("q3")
         )
         assert {op.id for op in ops} == expected
 
@@ -1184,7 +1151,7 @@ _PRIMITIVE_IDS = frozenset(
         "passive_reset",
         "ddrop_reset",
         "zx_q1",
-        *_cancellation_ids("q1"),
+        *_target_ids("q1"),
     }
 )
 
@@ -1213,8 +1180,8 @@ _NATIVE_IDS = frozenset(
 
 
 def test_kind_of_each_default_operation():
-    """The primitives are the X(π) pulses, ZX, its cancellation tones and the reset methods;
-    the native gates are SX, X, ECR, rz, measure, reset, delay, id and initiate; every other
+    """The primitives are the X(π) pulses, ZX, the ZX tones and the reset methods; the
+    native gates are SX, X, ECR, rz, measure, reset, delay, id and initiate; every other
     operation is a gate, and none is composite."""
     operations = _make_coupled_q0_operations_with_resets()
     kinds = {op.id: op.kind for op in operations}
@@ -1295,6 +1262,34 @@ def test_default_operations_use_modes_the_purr_materialiser_builds():
         if ref not in modes
     }
     assert missing == set()
+
+
+def _operation_refs(operation: OperationData, owner: str):
+    """Yield ``(qubit_id, operation_id)`` for every operation any variant of ``operation``
+    references."""
+    for variant in operation.variants:
+        for step in variant.operation_steps:
+            match step:
+                case OperationData():
+                    yield from _operation_refs(step, owner)
+                case OperationReferenceStepData():
+                    yield step.qubit_id or owner, step.operation_id
+
+
+def test_default_operations_reference_operations_that_exist():
+    """Every operation a default operation references exists on the qubit it names, on
+    materialised echo qubits, including the ZX tones the control plays on the target."""
+    model = EchoModelLoader(qubit_count=2).load()
+    data = materialise(source_payload=json.loads(model.get_calibration()))
+    operations = {(qubit.id, op.id) for qubit in data.qubits for op in qubit.operations}
+    references = {
+        (qubit.id, operation.id, ref)
+        for qubit in data.qubits
+        for operation in qubit.operations
+        for ref in _operation_refs(operation, qubit.id)
+    }
+    assert ("Q0", "zx_Q1", ("Q1", "zx_pi_4_tones_Q0")) in references
+    assert {r for r in references if r[2] not in operations} == set()
 
 
 # ── Device overrides ──────────────────────────────────────────────────────────

@@ -581,9 +581,9 @@ class PhaseShiftOperationStepData:
     No physical pulse is emitted. This step represents a virtual Z rotation: the
     hardware implementation tracks the shift as a frame offset on the specified mode.
 
-    When applied to the ``drive`` mode the runtime is expected to propagate the frame
-    shift to all associated cross-resonance and cross-resonance-cancellation modes via
-    accompanying cross-qubit mode references in the same variant (one per coupled qubit).
+    A virtual Z rotation shifts every mode at the qubit's frequency, each with its own
+    step: the ``drive`` mode and, in the cross-resonance model, the cross-resonance and
+    cancellation modes the qubit owns as a target.
 
     :ivar mode_ref: The mode whose reference frame is shifted.
     :ivar phase: Symbolic phase value in radians as a numeric symbolic value.

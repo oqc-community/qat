@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # Copyright (c) 2026 Oxford Quantum Circuits Ltd
 
+import copy
+
 import pytest
 
 from qat.experimental.system_data.materialisers.errors import SourceValidationError
@@ -51,139 +53,100 @@ def test_adapter_normalise_top_level_and_errors():
         adapter._normalise_top_level({"quantum_devices": {}})
 
 
-def test_adapter_normalises_legacy_crc_ownership_to_target_side():
-    payload = {
+def _crc_payload(q0_channels: dict, q1_channels: dict) -> dict:
+    return {
         "quantum_devices": {
-            "Q0": {
-                "pulse_channels": {
-                    "Q1.cross_resonance": {
-                        "pulse_channel": {"id": "Q0.Q1.cross_resonance"}
-                    },
-                    "Q1.cross_resonance_cancellation": {
-                        "pulse_channel": {"id": "Q0.Q1.cross_resonance_cancellation"}
-                    },
-                }
-            },
-            "Q1": {"pulse_channels": {}},
+            "Q0": {"pulse_channels": q0_channels},
+            "Q1": {"pulse_channels": q1_channels},
         },
         "pulse_channels": {},
         "physical_channels": {},
         "basebands": {},
     }
 
-    adapted = adapter.adapt_purr_payload(payload)
 
-    assert (
-        "Q1.cross_resonance_cancellation"
-        not in adapted["quantum_devices"]["Q0"]["pulse_channels"]
-    )
-    assert (
-        "Q0.cross_resonance_cancellation"
-        in adapted["quantum_devices"]["Q1"]["pulse_channels"]
-    )
-    assert (
-        adapted["quantum_devices"]["Q1"]["pulse_channels"][
-            "Q0.cross_resonance_cancellation"
-        ]["pulse_channel"]["id"]
-        == "Q0.Q1.cross_resonance_cancellation"
-    )
+_Q0_TO_Q1_CR = {"Q1.cross_resonance": {"pulse_channel": {"id": "Q0.Q1.cross_resonance"}}}
 
 
-def test_adapter_keeps_canonical_target_owned_crc_entries_unchanged():
-    payload = {
-        "quantum_devices": {
-            "Q0": {
-                "pulse_channels": {
-                    "Q1.cross_resonance": {"pulse_channel": {"id": "Q0.Q1.cross_resonance"}}
-                }
+@pytest.mark.parametrize(
+    "crc_id",
+    [
+        pytest.param("Q1.Q0.cross_resonance_cancellation", id="purr-owner-first"),
+        pytest.param("Q0.Q1.cross_resonance_cancellation", id="ingress-source-first"),
+    ],
+)
+def test_adapter_keeps_crc_on_target_with_source_target_id(crc_id):
+    """PuRR keeps the cancellation channel on the target, named owner first.
+
+    The adapter leaves it there and puts the control first in its id.
+    """
+    payload = _crc_payload(
+        _Q0_TO_Q1_CR,
+        {"Q0.cross_resonance_cancellation": {"pulse_channel": {"id": crc_id}}},
+    )
+
+    devices = adapter.adapt_purr_payload(payload)["quantum_devices"]
+
+    assert set(devices["Q0"]["pulse_channels"]) == {"Q1.cross_resonance"}
+    assert set(devices["Q1"]["pulse_channels"]) == {"Q0.cross_resonance_cancellation"}
+    crc_channel = devices["Q1"]["pulse_channels"]["Q0.cross_resonance_cancellation"]
+    assert crc_channel["pulse_channel"]["id"] == "Q0.Q1.cross_resonance_cancellation"
+
+
+def test_adapter_does_not_build_a_crc_from_the_cr_channel():
+    """A missing cancellation channel is left missing for the validators to report: a
+    copy of the CR channel would play on the control's port at the CR scale."""
+    devices = adapter.adapt_purr_payload(_crc_payload(_Q0_TO_Q1_CR, {}))["quantum_devices"]
+
+    assert devices["Q1"]["pulse_channels"] == {}
+
+
+def test_adapter_leaves_the_callers_payload_unchanged():
+    """Dropping a channel to an absent qubit and rewriting a cancellation id change only the
+    adapted copy, not the caller's payload."""
+    payload = _crc_payload(
+        {
+            **_Q0_TO_Q1_CR,
+            "Q9.cross_resonance": {"pulse_channel": {"id": "Q0.Q9.cross_resonance"}},
+        },
+        {
+            "Q0.cross_resonance_cancellation": {
+                "pulse_channel": {"id": "Q1.Q0.cross_resonance_cancellation"}
             },
-            "Q1": {
-                "pulse_channels": {
-                    "Q0.cross_resonance_cancellation": {
-                        "pulse_channel": {"id": "Q0.Q1.cross_resonance_cancellation"}
-                    }
-                }
+            "Q2.cross_resonance_cancellation": {
+                "pulse_channel": {"id": "Q3.Q4.cross_resonance_cancellation"}
             },
         },
-        "pulse_channels": {},
-        "physical_channels": {},
-        "basebands": {},
-    }
-
-    adapted = adapter.adapt_purr_payload(payload)
-
-    assert (
-        "Q0.cross_resonance_cancellation"
-        in adapted["quantum_devices"]["Q1"]["pulse_channels"]
     )
-    assert (
-        "Q1.cross_resonance_cancellation"
-        not in adapted["quantum_devices"]["Q0"]["pulse_channels"]
-    )
+    original = copy.deepcopy(payload)
+
+    devices = adapter.adapt_purr_payload(payload)["quantum_devices"]
+
+    assert set(devices["Q0"]["pulse_channels"]) == {"Q1.cross_resonance"}
+    assert set(devices["Q1"]["pulse_channels"]) == {"Q0.cross_resonance_cancellation"}
+    crc_channel = devices["Q1"]["pulse_channels"]["Q0.cross_resonance_cancellation"]
+    assert crc_channel["pulse_channel"]["id"] == "Q0.Q1.cross_resonance_cancellation"
+    assert payload == original
 
 
-def test_adapter_synthesises_missing_crc_from_cr_mapping():
-    payload = {
-        "quantum_devices": {
-            "Q0": {
-                "pulse_channels": {
-                    "Q1.cross_resonance": {
-                        "pulse_channel": {
-                            "id": "Q0.Q1.cross_resonance",
-                            "physical_channel": {"id": "p_q0"},
-                            "frequency": 5e9,
-                            "scale": 0.8,
-                        }
-                    }
-                }
-            },
-            "Q1": {"pulse_channels": {}},
-        },
-        "pulse_channels": {},
-        "physical_channels": {},
-        "basebands": {},
-    }
-
-    adapted = adapter.adapt_purr_payload(payload)
-
-    assert (
-        "Q0.cross_resonance_cancellation"
-        in adapted["quantum_devices"]["Q1"]["pulse_channels"]
-    )
-    synthesized = adapted["quantum_devices"]["Q1"]["pulse_channels"][
-        "Q0.cross_resonance_cancellation"
-    ]["pulse_channel"]
-    assert synthesized["id"] == "Q0.Q1.cross_resonance_cancellation"
-    assert synthesized["physical_channel"] == {"id": "p_q0"}
-    assert synthesized["frequency"] == 5e9
-
-
-def test_adapter_creates_placeholder_target_for_legacy_crc_when_target_missing():
-    payload = {
-        "quantum_devices": {
-            "Q0": {
-                "pulse_channels": {
-                    "Q9.cross_resonance_cancellation": {
-                        "pulse_channel": {"id": "Q0.Q9.cross_resonance_cancellation"}
-                    }
-                }
+def test_adapter_logs_dropped_cancellation_channels(caplog):
+    """A cancellation channel whose id names another coupling is dropped with a warning."""
+    payload = _crc_payload(
+        {},
+        {
+            "Q0.cross_resonance_cancellation": {
+                "pulse_channel": {"id": "Q3.Q4.cross_resonance_cancellation"}
             }
         },
-        "pulse_channels": {},
-        "physical_channels": {},
-        "basebands": {},
-    }
-
-    adapted = adapter.adapt_purr_payload(payload)
-
-    assert "Q9" in adapted["quantum_devices"]
-    assert (
-        "Q0.cross_resonance_cancellation"
-        in adapted["quantum_devices"]["Q9"]["pulse_channels"]
     )
+
+    with caplog.at_level("WARNING"):
+        devices = adapter.adapt_purr_payload(payload)["quantum_devices"]
+
+    assert devices["Q1"]["pulse_channels"] == {}
     assert (
-        "Q9.cross_resonance_cancellation"
-        not in adapted["quantum_devices"]["Q0"]["pulse_channels"]
+        "Dropping cancellation channels on 'Q1' whose id names another coupling: "
+        "Q0.cross_resonance_cancellation." in caplog.text
     )
 
 

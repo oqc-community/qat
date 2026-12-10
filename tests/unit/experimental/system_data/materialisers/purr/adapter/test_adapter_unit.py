@@ -5,8 +5,9 @@ import pytest
 
 from qat.experimental.system_data.materialisers.errors import SourceValidationError
 from qat.experimental.system_data.materialisers.purr.adapter import (
+    _drop_cr_crc_channels_to_absent_qubits,
+    _normalise_crc_channel_ids,
     _normalise_default_acquire_mode,
-    _normalise_legacy_crc_ownership,
 )
 from qat.experimental.system_data.materialisers.purr.materialise import (
     _detect_supported_reset_methods,
@@ -44,140 +45,95 @@ def test_normalise_default_acquire_mode_rejects_non_list_non_str():
         _normalise_default_acquire_mode(payload)
 
 
-def test_normalise_legacy_crc_ownership_returns_early_for_non_dict_quantum_devices():
-    """Early return when quantum_devices is absent or not a dict."""
-    _normalise_legacy_crc_ownership({})
-    _normalise_legacy_crc_ownership({"quantum_devices": "bad"})
+@pytest.mark.parametrize("payload", [{}, {"quantum_devices": "bad"}])
+def test_normalise_crc_channel_ids_ignores_missing_quantum_devices(payload):
+    """Without a quantum-devices mapping there is nothing to rewrite."""
+    _normalise_crc_channel_ids(payload)
+    assert payload in ({}, {"quantum_devices": "bad"})
 
 
-def test_normalise_legacy_crc_ownership_skips_non_dict_device_and_pulse_channel():
-    """Non-dict device entries and non-dict pulse_channel entries are skipped."""
+def test_normalise_crc_channel_ids_leaves_malformed_shapes_for_validators():
+    """Entries it cannot parse are left as they are; a parseable id naming another pair is
+    removed."""
+    untouched = {
+        42: {"pulse_channel": {}},
+        "Q2.cross_resonance_cancellation": "not_a_dict",
+        "Q4.cross_resonance_cancellation": {"pulse_channel": "bad"},
+        "Q5.cross_resonance_cancellation": {"pulse_channel": {"id": 999}},
+        "Q6.cross_resonance_cancellation": {
+            "pulse_channel": {"id": "Q0.cross_resonance_cancellation"}
+        },
+        "Q7.cross_resonance_cancellation": {
+            "pulse_channel": {"id": "Q0.Q7.cross_resonance"}
+        },
+    }
     payload = {
         "quantum_devices": {
             "bad_device": "not_a_dict",
-            "good_device": {
-                "id": "good_device",
-                "pulse_channels": {
-                    42: {"pulse_channel": {}},
-                    "Q1.cross_resonance_cancellation": "not_a_dict",
-                },
-            },
-        }
-    }
-    _normalise_legacy_crc_ownership(payload)
-
-
-def test_normalise_legacy_crc_ownership_creates_missing_target_device():
-    """When the target device doesn't exist, it is created."""
-    payload = {
-        "quantum_devices": {
+            "Q8": {"pulse_channels": "bad"},
             "Q0": {
-                "id": "Q0",
                 "pulse_channels": {
+                    **untouched,
                     "Q1.cross_resonance_cancellation": {
-                        "pulse_channel": {
-                            "id": "Q0.Q1.cross_resonance_cancellation",
-                        }
-                    }
-                },
-            }
-        }
-    }
-    _normalise_legacy_crc_ownership(payload)
-    assert "Q1" in payload["quantum_devices"]
-
-
-def test_normalise_legacy_crc_ownership_creates_pulse_channels_when_target_has_non_dict():
-    """When target device exists but has non-dict pulse_channels, a new dict is created."""
-    payload = {
-        "quantum_devices": {
-            "Q0": {
-                "id": "Q0",
-                "pulse_channels": {
-                    "Q1.cross_resonance_cancellation": {
-                        "pulse_channel": {
-                            "id": "Q0.Q1.cross_resonance_cancellation",
-                        }
-                    }
-                },
-            },
-            "Q1": {"id": "Q1", "pulse_channels": "bad"},
-        }
-    }
-    _normalise_legacy_crc_ownership(payload)
-    assert isinstance(payload["quantum_devices"]["Q1"]["pulse_channels"], dict)
-
-
-def test_normalise_legacy_crc_ownership_skips_malformed_crc_entries():
-    """CRC entries matching neither canonical nor legacy form are removed (removals
-    path)."""
-    payload = {
-        "quantum_devices": {
-            "Q0": {
-                "id": "Q0",
-                "pulse_channels": {
-                    "Q1.cross_resonance_cancellation": {
-                        "pulse_channel": {
-                            "id": "Q2.Q3.cross_resonance_cancellation",
-                        }
+                        "pulse_channel": {"id": "Q2.Q3.cross_resonance_cancellation"}
                     },
-                    # CRC with non-dict pulse_channel → skipped
-                    "Q4.cross_resonance_cancellation": {"pulse_channel": "bad"},
-                    # CRC with non-str id → skipped
-                    "Q5.cross_resonance_cancellation": {"pulse_channel": {"id": 999}},
-                    # CRC where id doesn't have 3 parts → skipped
-                    "Q6.cross_resonance_cancellation": {
-                        "pulse_channel": {"id": "Q0.cross_resonance_cancellation"}
-                    },
-                    # CRC where suffix != cross_resonance_cancellation → skipped
-                    "Q7.cross_resonance_cancellation": {
-                        "pulse_channel": {"id": "Q0.Q7.cross_resonance"}
-                    },
-                },
-            }
-        }
-    }
-    _normalise_legacy_crc_ownership(payload)
-
-
-def test_normalise_legacy_crc_ownership_cr_pairs_with_guard_failures():
-    """CR pairs loop guards: missing source device, bad pulse_channels, bad cr_view."""
-    payload = {
-        "quantum_devices": {
-            "Q0": {
-                "id": "Q0",
-                "pulse_channels": {
-                    "Q1.cross_resonance": {
-                        "pulse_channel": {"id": "Q0.Q1.cross_resonance"}
-                    },
-                    # CR where key_peer == source_id → not added to cr_pairs
-                    "Q0.cross_resonance": {
-                        "pulse_channel": {"id": "Q0.Q0.cross_resonance"}
-                    },
-                },
+                }
             },
         }
     }
-    _normalise_legacy_crc_ownership(payload)
+
+    _normalise_crc_channel_ids(payload)
+
+    assert payload["quantum_devices"]["Q0"]["pulse_channels"] == untouched
+    assert payload["quantum_devices"]["Q8"] == {"pulse_channels": "bad"}
 
 
-def test_normalise_legacy_crc_ownership_cr_pairs_bad_cr_view():
-    """CR pairs loop skips when cr_view or cr_channel is not a dict."""
-    # Test: cr_view is not a dict
+@pytest.mark.parametrize("payload", [{}, {"quantum_devices": "bad"}])
+def test_drop_cr_crc_channels_to_absent_qubits_ignores_missing_quantum_devices(payload):
+    """Without a quantum-devices mapping there is nothing to remove."""
+    _drop_cr_crc_channels_to_absent_qubits(payload)
+    assert payload in ({}, {"quantum_devices": "bad"})
+
+
+def test_drop_cr_crc_channels_to_absent_qubits(caplog):
+    """Channels to a qubit the device lacks are removed, with a warning naming them; every
+    other channel stays."""
+    kept = {
+        "Q1.cross_resonance": {"pulse_channel": {"id": "Q0.Q1.cross_resonance"}},
+        "Q1.cross_resonance_cancellation": {
+            "pulse_channel": {"id": "Q0.Q1.cross_resonance_cancellation"}
+        },
+        "drive": {"pulse_channel": {"id": "Q0.drive"}},
+        "Q9.drive": {"pulse_channel": {"id": "Q0.Q9.drive"}},
+        42: {"pulse_channel": {}},
+    }
     payload = {
         "quantum_devices": {
+            "bad_device": "not_a_dict",
+            "Q8": {"pulse_channels": "bad"},
+            "Q1": {"pulse_channels": {}},
             "Q0": {
-                "id": "Q0",
                 "pulse_channels": {
-                    "Q1.cross_resonance": "not_a_dict_view",
-                    "Q2.cross_resonance": {"pulse_channel": "not_a_dict_channel"},
-                },
+                    **kept,
+                    "Q9.cross_resonance": {
+                        "pulse_channel": {"id": "Q0.Q9.cross_resonance"}
+                    },
+                    "Q9.cross_resonance_cancellation": "not_a_dict",
+                }
             },
-            "Q1": {"id": "Q1", "index": 1, "pulse_channels": {}},
-            "Q2": {"id": "Q2", "index": 2, "pulse_channels": {}},
         }
     }
-    _normalise_legacy_crc_ownership(payload)
+
+    with caplog.at_level("WARNING"):
+        _drop_cr_crc_channels_to_absent_qubits(payload)
+
+    assert payload["quantum_devices"]["Q0"]["pulse_channels"] == kept
+    assert payload["quantum_devices"]["Q8"] == {"pulse_channels": "bad"}
+    assert (
+        "Dropping pulse channels on 'Q0' to qubits not in the calibration: "
+        "Q9.cross_resonance, Q9.cross_resonance_cancellation." in caplog.text
+    )
+    assert "'Q1'" not in caplog.text
 
 
 def test_detect_supported_reset_methods_uses_structural_qubit_classification():

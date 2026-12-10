@@ -18,8 +18,8 @@ none is ``"composite"``.
 
 - **native:** ``SX``, ``X``, ``ecr_<t>``, ``rz``, ``measure``, ``reset``, ``delay``,
   ``id`` and ``initiate``. They play pulses or call primitives only.
-- **primitive:** ``X_pi_2``, ``X_pi``, ``zx_<t>``, the cross-resonance cancellation
-  tones and the reset methods.
+- **primitive:** ``X_pi_2``, ``X_pi``, ``zx_<t>`` on the control, the tones it plays
+  (``zx_pi_4_tones_<control>``, on the target) and the reset methods.
 - **gate:** every other operation, ``rx``, ``ry`` and ``U`` included. They call gates
   only, so they decompose into the native gates.
 
@@ -41,12 +41,12 @@ The following mode IDs are assumed to exist on the target qubit:
 - ``readout_acquire`` — signal acquisition channel.
 
 When constructing topology-aware two-qubit operations, the following coupling mode IDs
-are also expected:
+are also expected. They are at the target's frequency, so the target owns both, while
+the control owns the two-qubit operations that use them:
 
-- ``<target>.cross_resonance`` — cross-resonance drive mode addressed on the coupled
-    target qubit.
-- ``<control>.cross_resonance_cancellation`` — cancellation-tone mode on the control
-    qubit.
+- ``<control>.cross_resonance`` — the control's cross-resonance drive, at the target's
+    frequency.
+- ``<control>.cross_resonance_cancellation`` — the cancellation tone.
 
 Waveform and acquire-definition IDs
 ------------------------------------
@@ -57,7 +57,6 @@ in the mode's calibration data, as built by the PuRR qubit materialiser:
 - ``x_pi_2`` — half-pi X pulse.
 - ``x_pi`` — full-pi X pulse.
 - ``zx_pi_4`` — ZX(π/4) cross-resonance pulse.
-- ``zx_neg_pi_4`` — ZX(−π/4) cross-resonance pulse (phase-inverted).
 - ``measure`` — measurement pulse.
 - ``acquire`` — acquisition definition.
 """
@@ -286,23 +285,6 @@ def _x_pi_variants(
     return (*(x_pi if has_x_pi else ()), _unconditional(*before, x_pi_2, x_pi_2, *after))
 
 
-def _cr_cancellation_primitive(
-    id: str,
-    control_qubit_id: str,
-    waveform: str,
-) -> OperationData:
-    """Cross-resonance cancellation-tone primitive owned by the target qubit."""
-    return _simple_operation(
-        id,
-        "primitive",
-        "private",
-        PulseOperationStepData(
-            mode_id=f"{control_qubit_id}.cross_resonance_cancellation",
-            waveform_definition=waveform,
-        ),
-    )
-
-
 # ── Pulse primitives ──────────────────────────────────────────────────────────
 
 
@@ -339,66 +321,45 @@ def make_x_pi_operation() -> OperationData:
 # fixed-angle aliases defined in the next section.
 
 
-def make_rz_gate(
-    own_qubit_id: str | None = None,
-    coupled_qubit_ids: tuple[str, ...] = (),
-) -> OperationData:
+def make_rz_gate(control_qubit_ids: tuple[str, ...] = ()) -> OperationData:
     """Return the Rz(θ) virtual rotation gate.
 
     The canonical parameterized Z-axis rotation. All named Z-axis gates (``Z``,
     ``S``, ``Sdg``, ``T``, ``Tdg``) are fixed-angle aliases of this operation.
 
-    Applies a virtual Rz rotation as a sequence of reference-frame phase shifts,
-    mirroring :meth:`QuantumInstructionBuilder._hw_Z`:
+    Applies a virtual Rz rotation as reference-frame phase shifts on every mode at this
+    qubit's frequency, mirroring :meth:`QuantumInstructionBuilder._hw_Z`:
 
-    - ``drive`` mode on the owning qubit (always).
-    - ``{target}.cross_resonance_cancellation`` mode on the owning qubit, for each
-      coupled target qubit.
-    - ``{own_qubit_id}.cross_resonance`` mode on each coupled target qubit (cross-qubit
-      reference, only when ``own_qubit_id`` is provided).
+    - ``drive`` (always).
+    - ``{control}.cross_resonance`` and ``{control}.cross_resonance_cancellation``, for
+      each control qubit that drives this qubit. The target owns both.
 
     No physical pulse is emitted; the runtime implements each step as a frame-offset
     update.
 
-    :param own_qubit_id: Identifier of the qubit that owns this operation. Required
-        for generating the cross-qubit CR mode phase shifts.
-    :param coupled_qubit_ids: Identifiers of target qubits this qubit drives as control.
+    :param control_qubit_ids: Identifiers of the qubits that drive this qubit.
     """
     theta_param = OperationParameterData(
         name="theta", type_expr="float", optional=True, default_value=_PI, units="radians"
     )
     _theta_ref = OperationParameterRefData(parameter="theta")
 
-    steps: list = [
-        PhaseShiftOperationStepData(
-            mode_ref=OperationModeReferenceData(mode_id="drive"), phase=_theta_ref
-        )
-    ]
-    for target_id in coupled_qubit_ids:
-        steps.append(
-            PhaseShiftOperationStepData(
-                mode_ref=OperationModeReferenceData(
-                    mode_id=f"{target_id}.cross_resonance_cancellation"
-                ),
-                phase=_theta_ref,
-            )
-        )
-        if own_qubit_id is not None:
-            steps.append(
-                PhaseShiftOperationStepData(
-                    mode_ref=OperationModeReferenceData(
-                        mode_id=f"{own_qubit_id}.cross_resonance",
-                        qubit_id=target_id,
-                    ),
-                    phase=_theta_ref,
-                )
-            )
-
+    mode_refs = (
+        OperationModeReferenceData(mode_id="drive"),
+        *(
+            mode_ref
+            for control_id in control_qubit_ids
+            for mode_ref in _cross_resonance_modes(control_id)
+        ),
+    )
     return _simple_operation(
         "rz",
         "native",
         "public",
-        *steps,
+        *(
+            PhaseShiftOperationStepData(mode_ref=mode_ref, phase=_theta_ref)
+            for mode_ref in mode_refs
+        ),
         parameters=(theta_param,),
     )
 
@@ -721,6 +682,41 @@ def make_reset_operation(
 # ── Multi-qubit gates ─────────────────────────────────────────────────────────
 
 
+def _cross_resonance_modes(
+    control_qubit_id: str, target_qubit_id: str | None = None
+) -> tuple[OperationModeReferenceData, OperationModeReferenceData]:
+    """Return references to the cross-resonance and cancellation modes of a coupling.
+
+    The target owns both. Pass ``target_qubit_id`` to refer to them from the control.
+    """
+    return tuple(
+        OperationModeReferenceData(
+            mode_id=f"{control_qubit_id}.{suffix}", qubit_id=target_qubit_id
+        )
+        for suffix in ("cross_resonance", "cross_resonance_cancellation")
+    )
+
+
+def make_zx_pi_4_tones_operation(control_qubit_id: str) -> OperationData:
+    """Return the tones of ZX(π/4), owned by the target qubit.
+
+    Plays the ``zx_pi_4`` waveform on the cross-resonance and cancellation modes together.
+    It exists because a pulse plays only on its owner's modes, and the target owns both;
+    :func:`make_zx_operation` on the control references it.
+
+    :param control_qubit_id: Identifier of the driving control qubit (e.g. ``"q0"``).
+    """
+    return _simple_operation(
+        f"zx_pi_4_tones_{control_qubit_id}",
+        "primitive",
+        "private",
+        *(
+            PulseOperationStepData(mode_id=mode.mode_id, waveform_definition="zx_pi_4")
+            for mode in _cross_resonance_modes(control_qubit_id)
+        ),
+    )
+
+
 def make_zx_operation(
     target_qubit_id: str,
     own_qubit_id: str,
@@ -734,62 +730,47 @@ def make_zx_operation(
 
     Variants (in evaluation order):
 
-    1. ``isclose(θ, π/4)`` — fires the ``zx_pi_4`` CR pulse and references the
-       matching cancellation tone on the target qubit.
-    2. ``isclose(θ, −π/4)`` — fires the ``zx_neg_pi_4`` CR pulse and references the
-       matching cancellation tone on the target qubit.
+    1. ``isclose(θ, π/4)`` — plays ``zx_pi_4_tones_<control>`` on the target.
+    2. ``isclose(θ, −π/4)`` — plays the same tones with a π phase shift on both tone
+       modes before and after: the tones play with their phase inverted, and the second
+       shift restores the frames. This is Z(π) on the target either side of ZX(π/4),
+       without the shifts on the target's ``drive``, which cancel.
     3. (unconditional fallback) — raises ``NotImplementedError``; general ZX(θ) is not
        yet supported.
 
-    The syncs before and after each tone cover both tones and both qubits' ``drive``, so
-    drive pulses on either qubit do not overlap the tones. ``QuantumInstructionBuilder``
-    syncs every channel of both qubits; this syncs only those four.
+    The syncs before and after the tones cover both tone modes and both qubits'
+    ``drive``, so drive pulses on either qubit do not overlap the tones.
+    ``QuantumInstructionBuilder`` syncs every channel of both qubits; this syncs only
+    those four.
 
     :param target_qubit_id: Identifier of the target (driven) qubit (e.g. ``"q1"``).
     :param own_qubit_id: Identifier of the owning control qubit (e.g. ``"q0"``).
     """
     _theta_ref = OperationParameterRefData(parameter="theta")
-    cr_mode = OperationModeReferenceData(
-        qubit_id=own_qubit_id,
-        mode_id=f"{target_qubit_id}.cross_resonance",
-    )
-    cancellation_mode = OperationModeReferenceData(
-        qubit_id=target_qubit_id,
-        mode_id=f"{own_qubit_id}.cross_resonance_cancellation",
-    )
+    tone_modes = _cross_resonance_modes(own_qubit_id, target_qubit_id)
     tone_sync = SyncOperationStepData(
         mode_refs=frozenset(
             {
                 OperationModeReferenceData(mode_id="drive"),
                 OperationModeReferenceData(qubit_id=target_qubit_id, mode_id="drive"),
-                cr_mode,
-                cancellation_mode,
+                *tone_modes,
             }
         )
     )
+    tones = (
+        tone_sync,
+        OperationReferenceStepData(
+            operation_id=f"zx_pi_4_tones_{own_qubit_id}", qubit_id=target_qubit_id
+        ),
+        tone_sync,
+    )
+    phase_flips = tuple(
+        PhaseShiftOperationStepData(mode_ref=mode_ref, phase=_PI) for mode_ref in tone_modes
+    )
 
-    def _zx_variant(
-        when_value: Any,
-        waveform: str,
-        cancellation_op_id: str,
-    ) -> OperationVariantData:
-        return OperationVariantData(
-            when=OperationComparisonPredicateData(
-                op="isclose",
-                left=_theta_ref,
-                right=when_value,
-                tolerance=_RADIAN_ISCLOSE_TOLERANCE,
-            ),
-            operation_steps=(
-                tone_sync,
-                PulseOperationStepData(
-                    mode_id=cr_mode.mode_id, waveform_definition=waveform
-                ),
-                OperationReferenceStepData(
-                    operation_id=cancellation_op_id, qubit_id=target_qubit_id
-                ),
-                tone_sync,
-            ),
+    def _when_theta_is(value: Any) -> OperationComparisonPredicateData:
+        return OperationComparisonPredicateData(
+            op="isclose", left=_theta_ref, right=value, tolerance=_RADIAN_ISCLOSE_TOLERANCE
         )
 
     return OperationData(
@@ -800,15 +781,10 @@ def make_zx_operation(
             OperationParameterData(name="theta", type_expr="float", units="radians"),
         ),
         variants=(
-            _zx_variant(
-                _PI_OVER_4,
-                "zx_pi_4",
-                f"zx_pi_4_cancellation_{own_qubit_id}",
-            ),
-            _zx_variant(
-                _NEG_PI_OVER_4,
-                "zx_neg_pi_4",
-                f"zx_neg_pi_4_cancellation_{own_qubit_id}",
+            OperationVariantData(when=_when_theta_is(_PI_OVER_4), operation_steps=tones),
+            OperationVariantData(
+                when=_when_theta_is(_NEG_PI_OVER_4),
+                operation_steps=(*phase_flips, *tones, *phase_flips),
             ),
             OperationVariantData(
                 operation_steps=(
@@ -822,30 +798,6 @@ def make_zx_operation(
                 ),
             ),
         ),
-    )
-
-
-def make_zx_pi_4_cancellation_operation(control_qubit_id: str) -> OperationData:
-    """Return the ZX(π/4) cancellation-tone primitive (owned by the target qubit).
-
-    Fires the ``zx_pi_4`` waveform on the
-    ``{control_qubit_id}.cross_resonance_cancellation`` mode to suppress leakage during the
-    control qubit's CR drive.
-
-    :param control_qubit_id: Identifier of the driving control qubit (e.g. ``"q0"``).
-    """
-    return _cr_cancellation_primitive(
-        f"zx_pi_4_cancellation_{control_qubit_id}", control_qubit_id, "zx_pi_4"
-    )
-
-
-def make_zx_neg_pi_4_cancellation_operation(control_qubit_id: str) -> OperationData:
-    """Return the ZX(−π/4) cancellation-tone primitive (owned by the target qubit).
-
-    :param control_qubit_id: Identifier of the driving control qubit (e.g. ``"q0"``).
-    """
-    return _cr_cancellation_primitive(
-        f"zx_neg_pi_4_cancellation_{control_qubit_id}", control_qubit_id, "zx_neg_pi_4"
     )
 
 
@@ -1338,10 +1290,7 @@ class DefaultOperationBuilder(AbstractOperationBuilder):
 
     def make_rz_gate(self) -> OperationData:
         """Return the Rz(θ) gate."""
-        return make_rz_gate(
-            own_qubit_id=self.qubit_id,
-            coupled_qubit_ids=self.coupled_qubit_ids,
-        )
+        return make_rz_gate(control_qubit_ids=self.control_qubit_ids)
 
     def make_u1_gate(self) -> OperationData:
         """Return the U1(λ) gate."""
@@ -1381,8 +1330,8 @@ class DefaultOperationBuilder(AbstractOperationBuilder):
     def make_two_qubit_operations(self) -> tuple[OperationData, ...]:
         """Return topology-derived two-qubit operations for this qubit.
 
-        Includes control-side ZX/ECR/CNOT for ``coupled_qubit_ids`` and
-        target-side cancellation operations for ``control_qubit_ids``.
+        Includes ZX, ECR and CNOT for each of ``coupled_qubit_ids``, and the ZX tones on
+        this qubit's modes for each of ``control_qubit_ids``.
         """
         operations: list[OperationData] = []
         for target_id in self.coupled_qubit_ids:
@@ -1390,9 +1339,12 @@ class DefaultOperationBuilder(AbstractOperationBuilder):
             operations.append(self.make_ecr_operation(target_id))
             operations.append(self.make_cnot_operation(target_id))
         for ctrl_id in self.control_qubit_ids:
-            operations.append(self.make_zx_pi_4_cancellation_operation(ctrl_id))
-            operations.append(self.make_zx_neg_pi_4_cancellation_operation(ctrl_id))
+            operations.append(self.make_zx_pi_4_tones_operation(ctrl_id))
         return tuple(operations)
+
+    def make_zx_pi_4_tones_operation(self, control_qubit_id: str) -> OperationData:
+        """Return the ZX(π/4) tones driven by ``control_qubit_id``."""
+        return make_zx_pi_4_tones_operation(control_qubit_id=control_qubit_id)
 
     def make_zx_operation(self, target_qubit_id: str) -> OperationData:
         """Return the ZX(θ) primitive operation targeting ``target_qubit_id``."""
@@ -1411,16 +1363,6 @@ class DefaultOperationBuilder(AbstractOperationBuilder):
     def make_cnot_operation(self, target_qubit_id: str) -> OperationData:
         """Return the CNOT gate targeting ``target_qubit_id``."""
         return make_cnot_operation(target_qubit_id=target_qubit_id)
-
-    def make_zx_pi_4_cancellation_operation(self, control_qubit_id: str) -> OperationData:
-        """Return the ZX(π/4) cancellation-tone primitive for ``control_qubit_id``."""
-        return make_zx_pi_4_cancellation_operation(control_qubit_id=control_qubit_id)
-
-    def make_zx_neg_pi_4_cancellation_operation(
-        self, control_qubit_id: str
-    ) -> OperationData:
-        """Return the ZX(−π/4) cancellation-tone primitive for ``control_qubit_id``."""
-        return make_zx_neg_pi_4_cancellation_operation(control_qubit_id=control_qubit_id)
 
 
 # ── Convenience aggregates ────────────────────────────────────────────────────
@@ -1464,9 +1406,9 @@ def make_default_operations(
 
     :param qubit_id: Identifier of the qubit that will own these operations.
     :param coupled_qubit_ids: Identifiers of qubits this qubit drives as the control
-        qubit (e.g. ``("q1", "q2")``). Generates ZX(±π/4), ECR, and CNOT for each.
+        qubit (e.g. ``("q1", "q2")``). Generates ZX, ECR, and CNOT for each.
     :param control_qubit_ids: Identifiers of qubits that drive this qubit (i.e. this
-        qubit is the target). Generates ZX cancellation-tone primitives for each.
+        qubit is the target). Generates the ZX tones for each.
     :param has_x_pi: Whether a calibrated X(π) pulse is available on the qubit.
         Controls inclusion of ``X_pi`` and the variants of ``X`` and ``ecr_<t>`` that
         play it.
