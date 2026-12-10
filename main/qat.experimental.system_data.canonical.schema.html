@@ -6,7 +6,7 @@
   <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>qat.experimental.system_data.canonical.schema module &mdash; qat-compiler 3.0.0.post469.dev20261210103152 documentation</title>
+  <title>qat.experimental.system_data.canonical.schema module &mdash; qat-compiler 3.0.0.post472.dev20261210130712 documentation</title>
       <link rel="stylesheet" type="text/css" href="_static/pygments.css?v=bb4b49ea" />
       <link rel="stylesheet" type="text/css" href="_static/css/theme.css?v=9edc463e" />
       <link rel="stylesheet" type="text/css" href="_static/graphviz.css?v=4ae1632d" />
@@ -1827,9 +1827,9 @@ Non-numeric types (<code class="docutils literal notranslate"><span class="pre">
 <p>Virtual phase-shift step applied to a mode’s reference frame.</p>
 <p>No physical pulse is emitted. This step represents a virtual Z rotation: the
 hardware implementation tracks the shift as a frame offset on the specified mode.</p>
-<p>When applied to the <code class="docutils literal notranslate"><span class="pre">drive</span></code> mode the runtime is expected to propagate the frame
-shift to all associated cross-resonance and cross-resonance-cancellation modes via
-accompanying cross-qubit mode references in the same variant (one per coupled qubit).</p>
+<p>A virtual Z rotation shifts every mode at the qubit’s frequency, each with its own
+step: the <code class="docutils literal notranslate"><span class="pre">drive</span></code> mode and, in the cross-resonance model, the cross-resonance and
+cancellation modes the qubit owns as a target.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Variables<span class="colon">:</span></dt>
 <dd class="field-odd"><ul class="simple">
