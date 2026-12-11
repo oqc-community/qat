@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # Copyright (c) 2025-2026 Oxford Quantum Circuits Ltd
 
+import time
 from collections import defaultdict
 from dataclasses import asdict
 from math import ceil
 
-from qblox_instruments import Cluster
+from qblox_instruments import Cluster, SequencerStates
 from qblox_instruments.qcodes_drivers.module import Module
 from qblox_instruments.qcodes_drivers.sequencer import Sequencer
 
@@ -35,9 +36,19 @@ class QbloxLeafInstrument(LeafInstrument):
         name: str,
         address: str = None,
         ref_source: str = None,
+        arm_timeout_seconds: float = 5.0,
+        poll_interval_seconds: float = 0.005,
     ):
+        """
+        :param arm_timeout_seconds: How long playback waits for every sequencer to report
+            ARMED before giving up.
+        :param poll_interval_seconds: Pause between sequencer status checks while waiting
+            for a state.
+        """
         super().__init__(id=id, name=name, address=address)
         self.ref_source = ref_source or "internal"
+        self.arm_timeout_seconds = arm_timeout_seconds
+        self.poll_interval_seconds = poll_interval_seconds
 
         self._target_data = TARGET_DATA
         self._driver: Cluster = None
@@ -58,6 +69,36 @@ class QbloxLeafInstrument(LeafInstrument):
             if mod.is_qrm_type or mod.is_qrc_type:
                 mod.disconnect_inputs()
             self._modules[mod] = False  # Mark as clean
+
+    def _confirm_sync_enabled(self):
+        """Read ``sync_en`` back from every sequencer.
+
+        The read goes over the sequencer's own module connection, so it only returns once
+        the earlier ``sync_en`` write on that connection has been applied.
+
+        :raises RuntimeError: if a sequencer does not report ``sync_en`` as enabled.
+        """
+        for sequencer in self._id2seq.values():
+            if not sequencer.sync_en():
+                raise RuntimeError(f"sync_en was not applied on {sequencer}")
+
+    def _wait_for_state(self, state: SequencerStates, timeout_seconds: float):
+        """Block until every sequencer reports ``state``.
+
+        Checks each sequencer's status in turn, pausing
+        :attr:`poll_interval_seconds` between checks that have not reached ``state``.
+
+        :raises TimeoutError: if a sequencer has not reached ``state`` within
+            ``timeout_seconds`` of the call.
+        """
+        deadline = time.monotonic() + timeout_seconds
+        for sequencer in self._id2seq.values():
+            while sequencer.get_sequencer_status().state != state:
+                if time.monotonic() > deadline:
+                    raise TimeoutError(
+                        f"{sequencer} was not {state.name} within {timeout_seconds} s"
+                    )
+                time.sleep(self.poll_interval_seconds)
 
     def _delete_acquisitions(self, sequencer: Sequencer):
         sequencer.delete_acquisition_data(all=True)
@@ -151,11 +192,20 @@ class QbloxLeafInstrument(LeafInstrument):
 
         results: dict[str, list[Acquisition]] = defaultdict(list)
         try:
+            # The driver sends sync_en, arm and start without waiting for the cluster to
+            # apply them, over a separate connection per module. Unless playback waits for
+            # both, a sequencer on one module can start before its partner on another
+            # module has joined the sync. It then runs a few shots ahead and finishes,
+            # leaving the partner stuck at wait_sync until the playback times out.
             for sequencer in self._id2seq.values():
                 sequencer.sync_en(True)
 
+            self._confirm_sync_enabled()
+
             for sequencer in self._id2seq.values():
                 sequencer.arm_sequencer()
+
+            self._wait_for_state(SequencerStates.ARMED, self.arm_timeout_seconds)
 
             for sequencer in self._id2seq.values():
                 sequencer.start_sequencer()
