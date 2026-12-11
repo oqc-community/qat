@@ -109,6 +109,10 @@ jobs:
         run: |
           ignore_args=(
             --ignore-vuln CVE-2025-71176
+            # orjson: no fixed release yet; remove once one ships
+            --ignore-vuln CVE-2026-111182
+            --ignore-vuln CVE-2026-111189
+            --ignore-vuln CVE-2026-120506
           )
           poetry run pip-audit "${ignore_args[@]}"
 
