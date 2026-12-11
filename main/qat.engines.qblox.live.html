@@ -6,7 +6,7 @@
   <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>qat.engines.qblox.live module &mdash; qat-compiler 3.0.0.post473.dev20261211115817 documentation</title>
+  <title>qat.engines.qblox.live module &mdash; qat-compiler 3.0.0.post474.dev20261211170523 documentation</title>
       <link rel="stylesheet" type="text/css" href="_static/pygments.css?v=bb4b49ea" />
       <link rel="stylesheet" type="text/css" href="_static/css/theme.css?v=9edc463e" />
       <link rel="stylesheet" type="text/css" href="_static/graphviz.css?v=4ae1632d" />
@@ -745,8 +745,18 @@ abstraction remains oblivious.</p>
 
 <dl class="py class">
 <dt class="sig sig-object py" id="qat.engines.qblox.live.QbloxLeafInstrument">
-<em class="property"><span class="k"><span class="pre">class</span></span><span class="w"> </span></em><span class="sig-name descname"><span class="pre">QbloxLeafInstrument</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">id</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">name</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">address</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">ref_source</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#qat.engines.qblox.live.QbloxLeafInstrument" title="Link to this definition"></a></dt>
+<em class="property"><span class="k"><span class="pre">class</span></span><span class="w"> </span></em><span class="sig-name descname"><span class="pre">QbloxLeafInstrument</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">id</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">name</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">address</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">ref_source</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">arm_timeout_seconds</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">5.0</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">poll_interval_seconds</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">0.005</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#qat.engines.qblox.live.QbloxLeafInstrument" title="Link to this definition"></a></dt>
 <dd><p>Bases: <a class="reference internal" href="qat.instrument.base.html#qat.instrument.base.LeafInstrument" title="qat.instrument.base.LeafInstrument"><code class="xref py py-class docutils literal notranslate"><span class="pre">LeafInstrument</span></code></a></p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><span class="target" id="qat.engines.qblox.live.QbloxLeafInstrument.params.arm_timeout_seconds"></span><strong>arm_timeout_seconds</strong><a class="paramlink headerlink reference internal" href="#qat.engines.qblox.live.QbloxLeafInstrument.params.arm_timeout_seconds">¶</a> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">float</span></code></span>) – How long playback waits for every sequencer to report
+ARMED before giving up.</p></li>
+<li><p><span class="target" id="qat.engines.qblox.live.QbloxLeafInstrument.params.poll_interval_seconds"></span><strong>poll_interval_seconds</strong><a class="paramlink headerlink reference internal" href="#qat.engines.qblox.live.QbloxLeafInstrument.params.poll_interval_seconds">¶</a> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">float</span></code></span>) – Pause between sequencer status checks while waiting
+for a state.</p></li>
+</ul>
+</dd>
+</dl>
 <dl class="py method">
 <dt class="sig sig-object py" id="qat.engines.qblox.live.QbloxLeafInstrument.configure">
 <span class="sig-name descname"><span class="pre">configure</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">package</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#qat.engines.qblox.live.QbloxLeafInstrument.configure" title="Link to this definition"></a></dt>
