@@ -6,7 +6,7 @@
   <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>qat.core.config.descriptions module &mdash; qat-compiler 3.0.0.post476.dev20261214131824 documentation</title>
+  <title>qat.core.config.descriptions module &mdash; qat-compiler 3.0.0.post477.dev20261214154812 documentation</title>
       <link rel="stylesheet" type="text/css" href="_static/pygments.css?v=bb4b49ea" />
       <link rel="stylesheet" type="text/css" href="_static/css/theme.css?v=9edc463e" />
       <link rel="stylesheet" type="text/css" href="_static/graphviz.css?v=4ae1632d" />
@@ -307,6 +307,7 @@
 <li class="toctree-l6"><a class="reference internal" href="qat.experimental.system_data.materialisers.builder.html">qat.experimental.system_data.materialisers.builder module</a></li>
 <li class="toctree-l6"><a class="reference internal" href="qat.experimental.system_data.materialisers.descriptor_resolution.html">qat.experimental.system_data.materialisers.descriptor_resolution module</a></li>
 <li class="toctree-l6"><a class="reference internal" href="qat.experimental.system_data.materialisers.errors.html">qat.experimental.system_data.materialisers.errors module</a></li>
+<li class="toctree-l6"><a class="reference internal" href="qat.experimental.system_data.materialisers.loader.html">qat.experimental.system_data.materialisers.loader module</a></li>
 <li class="toctree-l6"><a class="reference internal" href="qat.experimental.system_data.materialisers.plugin_loader.html">qat.experimental.system_data.materialisers.plugin_loader module</a></li>
 <li class="toctree-l6"><a class="reference internal" href="qat.experimental.system_data.materialisers.plugins.html">qat.experimental.system_data.materialisers.plugins module</a></li>
 <li class="toctree-l6"><a class="reference internal" href="qat.experimental.system_data.materialisers.types.html">qat.experimental.system_data.materialisers.types module</a></li>
@@ -722,6 +723,55 @@
 
   <section id="module-qat.core.config.descriptions">
 <span id="qat-core-config-descriptions-module"></span><h1>qat.core.config.descriptions module<a class="headerlink" href="#module-qat.core.config.descriptions" title="Link to this heading"></a></h1>
+<dl class="py class">
+<dt class="sig sig-object py" id="qat.core.config.descriptions.CanonicalSystemDataLoaderDescription">
+<em class="property"><span class="k"><span class="pre">class</span></span><span class="w"> </span></em><span class="sig-name descname"><span class="pre">CanonicalSystemDataLoaderDescription</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="o"><span class="pre">**</span></span><span class="n"><span class="pre">data</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#qat.core.config.descriptions.CanonicalSystemDataLoaderDescription" title="Link to this definition"></a></dt>
+<dd><p>Bases: <a class="reference internal" href="qat.utils.pydantic.html#qat.utils.pydantic.NoExtraFieldsModel" title="qat.utils.pydantic.NoExtraFieldsModel"><code class="xref py py-class docutils literal notranslate"><span class="pre">NoExtraFieldsModel</span></code></a></p>
+<p>Describe a named canonical system data loader without reading its file.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><span class="target" id="qat.core.config.descriptions.CanonicalSystemDataLoaderDescription.params.name"></span><strong>name</strong><a class="paramlink headerlink reference internal" href="#qat.core.config.descriptions.CanonicalSystemDataLoaderDescription.params.name">¶</a> – Name used to refer to the loader in configuration.</p></li>
+<li><p><span class="target" id="qat.core.config.descriptions.CanonicalSystemDataLoaderDescription.params.path"></span><strong>path</strong><a class="paramlink headerlink reference internal" href="#qat.core.config.descriptions.CanonicalSystemDataLoaderDescription.params.path">¶</a> – Path to the calibration file.</p></li>
+</ul>
+</dd>
+</dl>
+<p>Create a new model by parsing and validating input data from keyword arguments.</p>
+<p>Raises [<cite>ValidationError</cite>][pydantic_core.ValidationError] if the input data cannot be
+validated to form a valid model.</p>
+<p><cite>self</cite> is explicitly positional-only to allow <cite>self</cite> as a field name.</p>
+<dl class="py method">
+<dt class="sig sig-object py" id="qat.core.config.descriptions.CanonicalSystemDataLoaderDescription.construct">
+<span class="sig-name descname"><span class="pre">construct</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#qat.core.config.descriptions.CanonicalSystemDataLoaderDescription.construct" title="Link to this definition"></a></dt>
+<dd><p>Build the described loader without reading the calibration file.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><a class="reference internal" href="qat.experimental.system_data.materialisers.loader.html#qat.experimental.system_data.materialisers.loader.CanonicalSystemDataLoader" title="qat.experimental.system_data.materialisers.loader.CanonicalSystemDataLoader"><code class="xref py py-class docutils literal notranslate"><span class="pre">CanonicalSystemDataLoader</span></code></a></span></p>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p>Loader for the configured calibration file.</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="qat.core.config.descriptions.CanonicalSystemDataLoaderDescription.model_config">
+<span class="sig-name descname"><span class="pre">model_config</span></span><em class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="pre">ClassVar[ConfigDict]</span></em><em class="property"><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="pre">{'extra':</span> <span class="pre">'forbid',</span> <span class="pre">'ser_json_inf_nan':</span> <span class="pre">'constants',</span> <span class="pre">'use_enum_values':</span> <span class="pre">False,</span> <span class="pre">'validate_assignment':</span> <span class="pre">True}</span></em><a class="headerlink" href="#qat.core.config.descriptions.CanonicalSystemDataLoaderDescription.model_config" title="Link to this definition"></a></dt>
+<dd><p>Configuration for the model, should be a dictionary conforming to [<cite>ConfigDict</cite>][pydantic.config.ConfigDict].</p>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="qat.core.config.descriptions.CanonicalSystemDataLoaderDescription.name">
+<span class="sig-name descname"><span class="pre">name</span></span><em class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><code class="xref py py-class docutils literal notranslate"><span class="pre">str</span></code></em><a class="headerlink" href="#qat.core.config.descriptions.CanonicalSystemDataLoaderDescription.name" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="qat.core.config.descriptions.CanonicalSystemDataLoaderDescription.path">
+<span class="sig-name descname"><span class="pre">path</span></span><em class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><code class="xref py py-class docutils literal notranslate"><span class="pre">Path</span></code></em><a class="headerlink" href="#qat.core.config.descriptions.CanonicalSystemDataLoaderDescription.path" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+</dd></dl>
+
 <dl class="py class">
 <dt class="sig sig-object py" id="qat.core.config.descriptions.ClassDescription">
 <em class="property"><span class="k"><span class="pre">class</span></span><span class="w"> </span></em><span class="sig-name descname"><span class="pre">ClassDescription</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="o"><span class="pre">**</span></span><span class="n"><span class="pre">data</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#qat.core.config.descriptions.ClassDescription" title="Link to this definition"></a></dt>

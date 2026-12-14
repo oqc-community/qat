@@ -27,6 +27,7 @@ Submodules
    qat.experimental.system_data.materialisers.builder
    qat.experimental.system_data.materialisers.descriptor_resolution
    qat.experimental.system_data.materialisers.errors
+   qat.experimental.system_data.materialisers.loader
    qat.experimental.system_data.materialisers.plugin_loader
    qat.experimental.system_data.materialisers.plugins
    qat.experimental.system_data.materialisers.types

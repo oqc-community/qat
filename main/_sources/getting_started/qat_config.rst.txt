@@ -57,6 +57,16 @@ The hardware loaders allow us to load in a hardware model. They can be specified
 
 Notice each hardware is given a unique name, which can be referenced later when defining pipelines. They also contain a config with arguments that correspond to the :code:`__init__` method of each loader.
 
+Experimental canonical system data
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+:class:`~qat.core.config.descriptions.CanonicalSystemDataLoaderDescription` describes a
+named loader with a ``name`` and a calibration file ``path``. The
+:class:`~qat.experimental.system_data.materialisers.loader.CanonicalSystemDataLoader`
+supports PuRR calibration JSON files and returns validated canonical data without building
+derived views. This loader is not yet selectable through qatconfig and does not change
+the ``HARDWARE`` section.
+
 
 Engines
 --------------------------------------

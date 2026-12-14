@@ -6,7 +6,7 @@
   <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>QAT Config &mdash; qat-compiler 3.0.0.post476.dev20261214131824 documentation</title>
+  <title>QAT Config &mdash; qat-compiler 3.0.0.post477.dev20261214154812 documentation</title>
       <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=bb4b49ea" />
       <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=9edc463e" />
       <link rel="stylesheet" type="text/css" href="../_static/graphviz.css?v=4ae1632d" />
@@ -307,6 +307,7 @@
 <li class="toctree-l6"><a class="reference internal" href="../qat.experimental.system_data.materialisers.builder.html">qat.experimental.system_data.materialisers.builder module</a></li>
 <li class="toctree-l6"><a class="reference internal" href="../qat.experimental.system_data.materialisers.descriptor_resolution.html">qat.experimental.system_data.materialisers.descriptor_resolution module</a></li>
 <li class="toctree-l6"><a class="reference internal" href="../qat.experimental.system_data.materialisers.errors.html">qat.experimental.system_data.materialisers.errors module</a></li>
+<li class="toctree-l6"><a class="reference internal" href="../qat.experimental.system_data.materialisers.loader.html">qat.experimental.system_data.materialisers.loader module</a></li>
 <li class="toctree-l6"><a class="reference internal" href="../qat.experimental.system_data.materialisers.plugin_loader.html">qat.experimental.system_data.materialisers.plugin_loader module</a></li>
 <li class="toctree-l6"><a class="reference internal" href="../qat.experimental.system_data.materialisers.plugins.html">qat.experimental.system_data.materialisers.plugins module</a></li>
 <li class="toctree-l6"><a class="reference internal" href="../qat.experimental.system_data.materialisers.types.html">qat.experimental.system_data.materialisers.types module</a></li>
@@ -732,10 +733,14 @@
 <li><p><a class="reference internal" href="#qat-config" id="id1">QAT Config</a></p>
 <ul>
 <li><p><a class="reference internal" href="#global-qat-settings" id="id2">Global QAT settings</a></p></li>
-<li><p><a class="reference internal" href="#hardware" id="id3">Hardware</a></p></li>
-<li><p><a class="reference internal" href="#engines" id="id4">Engines</a></p></li>
-<li><p><a class="reference internal" href="#pipelines" id="id5">Pipelines</a></p></li>
-<li><p><a class="reference internal" href="#a-complete-example" id="id6">A complete example</a></p></li>
+<li><p><a class="reference internal" href="#hardware" id="id3">Hardware</a></p>
+<ul>
+<li><p><a class="reference internal" href="#experimental-canonical-system-data" id="id4">Experimental canonical system data</a></p></li>
+</ul>
+</li>
+<li><p><a class="reference internal" href="#engines" id="id5">Engines</a></p></li>
+<li><p><a class="reference internal" href="#pipelines" id="id6">Pipelines</a></p></li>
+<li><p><a class="reference internal" href="#a-complete-example" id="id7">A complete example</a></p></li>
 </ul>
 </li>
 </ul>
@@ -783,9 +788,18 @@
 </pre></div>
 </div>
 <p>Notice each hardware is given a unique name, which can be referenced later when defining pipelines. They also contain a config with arguments that correspond to the <code class="code docutils literal notranslate"><span class="pre">__init__</span></code> method of each loader.</p>
+<section id="experimental-canonical-system-data">
+<h3><a class="toc-backref" href="#id4" role="doc-backlink">Experimental canonical system data</a><a class="headerlink" href="#experimental-canonical-system-data" title="Link to this heading"></a></h3>
+<p><a class="reference internal" href="../qat.core.config.descriptions.html#qat.core.config.descriptions.CanonicalSystemDataLoaderDescription" title="qat.core.config.descriptions.CanonicalSystemDataLoaderDescription"><code class="xref py py-class docutils literal notranslate"><span class="pre">CanonicalSystemDataLoaderDescription</span></code></a> describes a
+named loader with a <code class="docutils literal notranslate"><span class="pre">name</span></code> and a calibration file <code class="docutils literal notranslate"><span class="pre">path</span></code>. The
+<a class="reference internal" href="../qat.experimental.system_data.materialisers.loader.html#qat.experimental.system_data.materialisers.loader.CanonicalSystemDataLoader" title="qat.experimental.system_data.materialisers.loader.CanonicalSystemDataLoader"><code class="xref py py-class docutils literal notranslate"><span class="pre">CanonicalSystemDataLoader</span></code></a>
+supports PuRR calibration JSON files and returns validated canonical data without building
+derived views. This loader is not yet selectable through qatconfig and does not change
+the <code class="docutils literal notranslate"><span class="pre">HARDWARE</span></code> section.</p>
+</section>
 </section>
 <section id="engines">
-<h2><a class="toc-backref" href="#id4" role="doc-backlink">Engines</a><a class="headerlink" href="#engines" title="Link to this heading"></a></h2>
+<h2><a class="toc-backref" href="#id5" role="doc-backlink">Engines</a><a class="headerlink" href="#engines" title="Link to this heading"></a></h2>
 <p>Engines are the components of execution pipelines that communicate with the hardware or a simulator. Since we might want to define multiple execution pipelines that target the same hardware, it is convenient to define a single engine. This is even more so if the hardware / simulator only allows a single engine to maintain a connection. We can define engines as such:</p>
 <div class="highlight-YAML notranslate"><div class="highlight"><pre><span></span><span class="nt">ENGINES</span><span class="p">:</span>
 <span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">zero</span>
@@ -797,7 +811,7 @@
 <p>Should the engines require it, the hardware can also be provided with a <cite>hardware</cite> attribute.</p>
 </section>
 <section id="pipelines">
-<h2><a class="toc-backref" href="#id5" role="doc-backlink">Pipelines</a><a class="headerlink" href="#pipelines" title="Link to this heading"></a></h2>
+<h2><a class="toc-backref" href="#id6" role="doc-backlink">Pipelines</a><a class="headerlink" href="#pipelines" title="Link to this heading"></a></h2>
 <p>Pipelines can be configured in the QAT config. They can be provided as explicit compile and execute pipelines using the <cite>COMPILE</cite> and <cite>EXECUTE</cite> sections, or as a combined pipeline using the <cite>PIPELINES</cite> section.</p>
 <div class="admonition warning">
 <p class="admonition-title">Warning</p>
@@ -843,7 +857,7 @@
 <p>Notice that in <cite>echo8-compile</cite> we also provide the target data. That doesn’t yet have its own section in QAT config, but that will likely change in the future.  We also defined a <cite>zero8-execute</cite> pipeline that didn’t use an <a class="reference internal" href="../qat.pipelines.updateable.html#qat.pipelines.updateable.UpdateablePipeline" title="qat.pipelines.updateable.UpdateablePipeline"><code class="xref py py-class docutils literal notranslate"><span class="pre">UpdateablePipeline</span></code></a>, but instead was provided its own runtime and used the zero engine. This demonstrates how pipelines can be defined in a more granular fashion. We also set a default compile and execute pipeline. Alternatively, we could have set a default full pipeline in the <cite>PIPELINES</cite> section.</p>
 </section>
 <section id="a-complete-example">
-<h2><a class="toc-backref" href="#id6" role="doc-backlink">A complete example</a><a class="headerlink" href="#a-complete-example" title="Link to this heading"></a></h2>
+<h2><a class="toc-backref" href="#id7" role="doc-backlink">A complete example</a><a class="headerlink" href="#a-complete-example" title="Link to this heading"></a></h2>
 <p>Putting it all together, we can define a complete QAT config as such:</p>
 <div class="highlight-YAML notranslate"><div class="highlight"><pre><span></span><span class="linenos"> 1</span><span class="nt">MAX_REPEATS_LIMIT</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">5000</span>
 <span class="linenos"> 2</span><span class="nt">INSTRUCTION_VALIDATION</span><span class="p">:</span>
