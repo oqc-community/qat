@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: BSD-3-Clause
-# Copyright (c) 2024-2025 Oxford Quantum Circuits Ltd
+# Copyright (c) 2024-2026 Oxford Quantum Circuits Ltd
 from functools import partial
 from inspect import signature
+from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Generic, TypeVar
 
 from pydantic import AfterValidator, ConfigDict, ImportString
@@ -17,6 +18,7 @@ if TYPE_CHECKING:
     )
     from qat.core.pipelines.factory import PipelineFactory
     from qat.engines.native import NativeEngine
+    from qat.experimental.system_data.materialisers.loader import CanonicalSystemDataLoader
     from qat.model.hardware_model import PhysicalHardwareModel
     from qat.model.loaders.base import BaseModelLoader
     from qat.pipelines.pipeline import Pipeline
@@ -78,6 +80,28 @@ class HardwareLoaderDescription(NoExtraFieldsModel):
     def construct(self) -> "BaseModelLoader":
         """Returns the described Hardware Loader."""
         return self.type(**self.config)
+
+
+class CanonicalSystemDataLoaderDescription(NoExtraFieldsModel):
+    """Describe a named canonical system data loader without reading its file.
+
+    :param name: Name used to refer to the loader in configuration.
+    :param path: Path to the calibration file.
+    """
+
+    name: str
+    path: Path
+
+    def construct(self) -> "CanonicalSystemDataLoader":
+        """Build the described loader without reading the calibration file.
+
+        :returns: Loader for the configured calibration file.
+        """
+        from qat.experimental.system_data.materialisers.loader import (
+            CanonicalSystemDataLoader,
+        )
+
+        return CanonicalSystemDataLoader(self.path)
 
 
 class InstrumentBuilderDescription(NoExtraFieldsModel):

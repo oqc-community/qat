@@ -1,12 +1,14 @@
 # SPDX-License-Identifier: BSD-3-Clause
-# Copyright (c) 2025 Oxford Quantum Circuits Ltd
+# Copyright (c) 2025-2026 Oxford Quantum Circuits Ltd
 import pytest
+import yaml
 from pydantic import ImportString, ValidationError
 
 import qat
 import qat.frontend
 from qat.backend.waveform import PydWaveformBackend
 from qat.core.config.descriptions import (
+    CanonicalSystemDataLoaderDescription,
     ClassDescription,
     CompilePipelineDescription,
     EngineDescription,
@@ -39,6 +41,45 @@ from qat.pipelines.waveform import (
 from qat.runtime import SimpleRuntime
 
 from tests.unit.utils.engines import InitableEngine, MockEngineWithModel
+
+
+class TestCanonicalSystemDataLoaderDescription:
+    @pytest.mark.parametrize(
+        ("config", "error"),
+        [
+            ({"name": "genesis"}, "Field required"),
+            (
+                {"name": "genesis", "path": "calibration.json", "extra": True},
+                "Extra inputs",
+            ),
+        ],
+    )
+    def test_rejects_invalid_fields(self, config, error):
+        with pytest.raises(ValidationError, match=error):
+            CanonicalSystemDataLoaderDescription.model_validate(config)
+
+    def test_construct_does_not_read_missing_file(self, tmp_path):
+        path = tmp_path / "missing.json"
+        description = CanonicalSystemDataLoaderDescription(name="genesis", path=path)
+
+        loader = description.construct()
+
+        with pytest.raises(FileNotFoundError) as error:
+            loader.load()
+        assert error.value.filename == str(path)
+
+    def test_validates_yaml_description(self, tmp_path):
+        config = tmp_path / "loader.yaml"
+        config.write_text("name: genesis\npath: calibration.json\n", encoding="utf-8")
+
+        description = CanonicalSystemDataLoaderDescription.model_validate(
+            yaml.safe_load(config.read_text(encoding="utf-8"))
+        )
+
+        assert description.model_dump(mode="json") == {
+            "name": "genesis",
+            "path": "calibration.json",
+        }
 
 
 class TestEngineDescription:
