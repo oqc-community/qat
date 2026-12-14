@@ -187,6 +187,12 @@ class QbloxContext:
         self._accumulated_duration: float | None = 0
         self._frequency: float = 0.0  # Tracks frequency shifts on the target
         self._accumulated_phase: float | None = 0.0
+        # True while a `set_ph_delta` or `reset_ph` waits for the next `play`, `upd_param`
+        # or acquire to apply it.
+        self._phase_pending: bool = False
+        # How many sweep bodies are being emitted. Inside one, phase updates are applied
+        # straight away, as before (see `shift_phase`).
+        self._sweep_depth: int = 0
         self._timeline: list[np.ndarray] | None = [] if enable_timeline_debug_info else None
 
     def __enter__(self):
@@ -335,7 +341,10 @@ class QbloxContext:
         quotient = duration // self.target_data.Q1ASM_DATA.max_wait_time
         remainder = duration % self.target_data.Q1ASM_DATA.max_wait_time
 
-        if remainder < self.target_data.CONTROL_SEQUENCER_DATA.grid_time:
+        # A zero remainder needs no final `wait`, so only a nonzero one below the grid time
+        # is rounded up. Rounding zero up would make an exact multiple of the maximum wait
+        # 4 ns too long.
+        if 0 < remainder < self.target_data.CONTROL_SEQUENCER_DATA.grid_time:
             log.debug(
                 f"Rounding up {remainder} ns to "
                 f"{self.target_data.CONTROL_SEQUENCER_DATA.grid_time} ns"
@@ -350,7 +359,8 @@ class QbloxContext:
             for _ in range(quotient):
                 self.sequence_builder.wait(self.target_data.Q1ASM_DATA.max_wait_time)
 
-        self.sequence_builder.wait(remainder)
+        if remainder:
+            self.sequence_builder.wait(remainder)
 
     def wait_reg(self, duration: str):
         """A mere `wait RX` in general has undefined runtime behaviour.
@@ -429,6 +439,27 @@ class QbloxContext:
             self._timeline = None  # Destroy the timeline as we are in dynamic setting
         else:
             raise ValueError(f"Expected legal immediate or register, but got {duration}")
+
+    def _phase_applied(self):
+        """Records that a `play`, `upd_param` or acquire was just emitted, which applies any
+        pending phase update."""
+
+        self._phase_pending = False
+
+    def _apply_pending_phase(self):
+        """Applies a pending phase update with `upd_param`, booking its time.
+
+        Called before another phase update. Two updates pending at once can overwrite rather
+        than add on Qblox (COMPILER-1810), so the first must be applied before the second.
+        This only adds time when two phase updates come back to back with no `play` between
+        them, which in practice means a register (swept) shift next to a fixed one.
+        """
+
+        if self._phase_pending:
+            grid_time = self.target_data.CONTROL_SEQUENCER_DATA.grid_time
+            self.sequence_builder.upd_param(grid_time)
+            self.ledger(grid_time)
+            self._phase_applied()
 
     @contextmanager
     def _loop(self, label: str, count: int = 1):
@@ -741,40 +772,63 @@ class QbloxContext:
         value = QbloxLegalisationPass.freq_as_steps(shifted_nco_freq)  # 1 MHZ <-> 4e6
         self.sequence_builder.set_freq(value)
         self.sequence_builder.upd_param(self.target_data.CONTROL_SEQUENCER_DATA.grid_time)
+        self._phase_applied()
 
         self.ledger(self.target_data.CONTROL_SEQUENCER_DATA.grid_time)
 
     def shift_phase(self, inst: PhaseShift):
+        """Shifts the NCO phase without taking any time.
+
+        Emits only `set_ph_delta`, for immediate and register shifts alike. Q1 holds the
+        change until the next `play`, `upd_param` or acquire applies it, and the phase only
+        matters while something plays, so an `upd_param` here would only add time the IR
+        doesn't have.
+
+        If another phase update is still pending, it is applied first with `upd_param`,
+        since two pending updates can overwrite rather than add (COMPILER-1810). A pending
+        update is also applied before a `Synchronize` (see `synchronize`).
+
+        Inside a sweep body the shift is applied straight away with a booked `upd_param`,
+        as before this change. The body is emitted once but runs on every iteration, so an
+        update left pending at the end of one iteration would meet the next iteration's
+        updates, and timing fixes at the loop's edges conflict with static
+        synchronisation inside it.
+        """
+
+        self._apply_pending_phase()
         if isinstance(inst.phase, Variable):
             ph_reg = self.alloc_mgr.registers[inst.phase.name]
             with self._modulo_reg(
                 ph_reg, self.target_data.CONTROL_SEQUENCER_DATA.nco_max_phase_steps
             ) as iter_reg:
                 self.sequence_builder.set_ph_delta(iter_reg)
-                self.sequence_builder.upd_param(
-                    self.target_data.CONTROL_SEQUENCER_DATA.grid_time
-                )
         elif isinstance(inst.phase, Number):
             ph_imm = QbloxLegalisationPass.phase_as_steps(inst.phase)
             self.sequence_builder.set_ph_delta(ph_imm)
-            self.sequence_builder.upd_param(
-                self.target_data.CONTROL_SEQUENCER_DATA.grid_time
-            )
         else:
             raise ValueError(f"Expected a Variable or a Number but got {inst.phase}")
+        self._phase_pending = True
+        if self._sweep_depth:
+            self._apply_pending_phase()
 
         if isinstance(inst.phase, Variable):
             self._accumulated_phase = None
         elif self._accumulated_phase is not None:
             self._accumulated_phase += inst.phase
-        self.ledger(self.target_data.CONTROL_SEQUENCER_DATA.grid_time)
 
     def reset_phase(self):
-        self.sequence_builder.reset_ph()
-        self.sequence_builder.upd_param(self.target_data.CONTROL_SEQUENCER_DATA.grid_time)
+        """Resets the NCO phase without taking any time.
 
+        Like a shift, it is applied by the next `play`, `upd_param` or acquire, after any
+        phase update already pending.
+        """
+
+        self._apply_pending_phase()
+        self.sequence_builder.reset_ph()
+        self._phase_pending = True
+        if self._sweep_depth:
+            self._apply_pending_phase()
         self._accumulated_phase = 0.0
-        self.ledger(self.target_data.CONTROL_SEQUENCER_DATA.grid_time)
 
     def waveform(self, waveform: Waveform, target: PulseChannel):
         attr2var = {
@@ -846,6 +900,7 @@ class QbloxContext:
             self.sequence_builder.play(i_index, q_index, max_width)
             self.wait_imm(pulse_width - max_width)
 
+        self._phase_applied()
         self.ledger(pulse_width, pulse)
 
     def measure_acquire(
@@ -919,14 +974,22 @@ class QbloxContext:
                 remaining_width,
             )
 
+        self._phase_applied()
         self.ledger(pulse_width, pulse)
 
     @staticmethod
     def synchronize(inst: Synchronize, contexts: dict):
         """Favours static time padding whenever possible, or else uses SYNC.
 
+        Pending phase updates are applied first, with a booked `upd_param`. Otherwise the
+        next phase update after the barrier would apply it, adding time on one channel
+        after the padding was worked out, so channels aligned here would drift apart.
+
         TODO - Default to SYNC when Qblox supports finer grained SYNC groups
         """
+
+        for target in inst.quantum_targets:
+            contexts[target]._apply_pending_phase()
 
         is_static = all(
             contexts[target].has_static_duration for target in inst.quantum_targets
@@ -959,6 +1022,7 @@ class QbloxContext:
                 self.sequence_builder.upd_param(
                     self.target_data.CONTROL_SEQUENCER_DATA.grid_time
                 )
+                self._phase_applied()
 
                 self.ledger(self.target_data.CONTROL_SEQUENCER_DATA.grid_time)
             else:
@@ -976,6 +1040,7 @@ class QbloxContext:
                 self.sequence_builder.upd_param(
                     self.target_data.CONTROL_SEQUENCER_DATA.grid_time
                 )
+                self._phase_applied()
 
                 self.ledger(self.target_data.CONTROL_SEQUENCER_DATA.grid_time)
             elif du_inst.attribute == "scale":
@@ -1002,19 +1067,29 @@ class QbloxContext:
                     f"Initialise register allocated for variable {name}",
                 )
 
+            grid_time = context.target_data.CONTROL_SEQUENCER_DATA.grid_time
+            if context._phase_pending:
+                # Apply a phase update from before the shot loop once, here. It isn't
+                # booked: the `wait_sync` below realigns the channels.
+                context.sequence_builder.upd_param(grid_time)
+                context._phase_applied()
+
             label = context.alloc_mgr.labels[iter_name]
             context.sequence_builder.label(label)
 
-            context.sequence_builder.wait_sync(
-                context.target_data.CONTROL_SEQUENCER_DATA.grid_time,
-                "Sync at the beginning of shot",
-            )
+            context.sequence_builder.wait_sync(grid_time, "Sync at the beginning of shot")
+            # Apply the reset straight away, so it is never pending alongside the shot's
+            # first phase shift. Every channel takes the same time here, so nothing moves
+            # relative to anything else. Matches the experimental pipeline's shot start.
             context.reset_phase()
+            context._apply_pending_phase()
 
     @staticmethod
     def exit_repeat(inst: Repeat, contexts: dict):
         iter_name = f"{hash(inst)}"
         for context in contexts.values():
+            # A phase update left pending at the end of the shot is not applied here: the
+            # next shot's `reset_ph` overrides it (checked on hardware).
             context.wait_imm(int(inst.passive_reset_time * 1e9))
 
             var_names = set(
@@ -1040,6 +1115,17 @@ class QbloxContext:
     @staticmethod
     def enter_sweep(inst: Sweep, contexts: dict):
         iter_name = f"{hash(inst)}"
+        # Phase updates are applied straight away inside a sweep, so nothing may be pending
+        # when its body starts. If any channel has an update pending, give every channel a
+        # booked `upd_param` here: it runs once, takes the same time on every channel, and
+        # is booked before any synchronisation inside the body is worked out.
+        if any(context._phase_pending for context in contexts.values()):
+            for context in contexts.values():
+                grid_time = context.target_data.CONTROL_SEQUENCER_DATA.grid_time
+                context.sequence_builder.upd_param(grid_time)
+                context.ledger(grid_time)
+                context._phase_applied()
+
         for context in contexts.values():
             var_names = {n for (n, insts) in context.inits.items() if inst in insts}
             for name in var_names:
@@ -1051,6 +1137,7 @@ class QbloxContext:
                     f"Initialise register allocated for variable {name}",
                 )
 
+            context._sweep_depth += 1
             label = context.alloc_mgr.labels[iter_name]
             context.sequence_builder.label(label)
 
@@ -1058,6 +1145,7 @@ class QbloxContext:
     def exit_sweep(inst: Sweep, contexts: dict):
         iter_name = f"{hash(inst)}"
         for context in contexts.values():
+            context._sweep_depth -= 1
             var_names = set(
                 [n for (n, insts) in context.writes.items() if inst in insts]
                 + [n for (n, insts) in context.reads.items() if inst in insts]

@@ -13,7 +13,7 @@ from more_itertools import partition
 from qblox_instruments import ClusterType
 
 from qat import qatconfig
-from qat.backend.passes.purr.analysis import ReadWriteResult, TILegalisationPass
+from qat.backend.passes.purr.analysis import IterBound, ReadWriteResult, TILegalisationPass
 from qat.backend.qblox.codegen import (
     QbloxBackend1,
     QbloxBackend2,
@@ -342,6 +342,385 @@ class TestQbloxContext:
         assert context.phase == pytest.approx(0.5)
         assert context.create_package(drive_channel, 0, 0).timeline is None
 
+    @staticmethod
+    def _opcodes(context):
+        return [inst.opcode for inst in context.sequence_builder.q1asm_instructions]
+
+    @pytest.mark.parametrize("qblox_model", [None], indirect=True)
+    def test_immediate_phase_shift_is_left_pending_and_takes_no_time(self, qblox_model):
+        drive_channel = qblox_model.get_qubit(0).get_drive_channel()
+        context = self._phase_context()
+
+        context.shift_phase(PhaseShift(drive_channel, 0.5))
+
+        assert self._opcodes(context) == [Opcode.SET_NCO_PHASE_OFFSET]
+        assert context.duration == 0
+
+    @pytest.mark.parametrize("qblox_model", [None], indirect=True)
+    def test_reset_phase_is_left_pending_and_takes_no_time(self, qblox_model):
+        context = self._phase_context()
+
+        context.reset_phase()
+
+        assert self._opcodes(context) == [Opcode.RESET_PHASE]
+        assert context.duration == 0
+
+    @pytest.mark.parametrize("qblox_model", [None], indirect=True)
+    def test_register_phase_shift_is_left_pending_and_takes_no_time(self, qblox_model):
+        drive_channel = qblox_model.get_qubit(0).get_drive_channel()
+        context = self._phase_context()
+
+        context.shift_phase(PhaseShift(drive_channel, Variable("phase")))
+
+        assert Opcode.SET_NCO_PHASE_OFFSET in self._opcodes(context)
+        assert Opcode.UPDATE_PARAMETERS not in self._opcodes(context)
+        assert context.duration == 0
+
+    @pytest.mark.parametrize("qblox_model", [None], indirect=True)
+    @pytest.mark.parametrize(
+        "first, second, second_opcode",
+        [
+            pytest.param(0.5, 0.25, Opcode.SET_NCO_PHASE_OFFSET, id="fixed-fixed"),
+            pytest.param(0.5, None, Opcode.RESET_PHASE, id="fixed-reset"),
+            pytest.param(
+                0.5, Variable("phase"), Opcode.SET_NCO_PHASE_OFFSET, id="fixed-register"
+            ),
+            pytest.param(
+                Variable("phase"), 0.5, Opcode.SET_NCO_PHASE_OFFSET, id="register-fixed"
+            ),
+        ],
+    )
+    def test_pending_phase_is_applied_before_another_phase_update(
+        self, qblox_model, first, second, second_opcode
+    ):
+        """Two pending updates can overwrite rather than add (COMPILER-1810), so the first
+        is applied with a booked `upd_param` before the second is emitted."""
+        drive_channel = qblox_model.get_qubit(0).get_drive_channel()
+        context = self._phase_context()
+
+        context.shift_phase(PhaseShift(drive_channel, first))
+        if second is None:
+            context.reset_phase()
+        else:
+            context.shift_phase(PhaseShift(drive_channel, second))
+
+        opcodes = self._opcodes(context)
+        first_update = opcodes.index(Opcode.SET_NCO_PHASE_OFFSET)
+        assert opcodes[first_update + 1 :].count(Opcode.UPDATE_PARAMETERS) == 1
+        upd_param = opcodes.index(Opcode.UPDATE_PARAMETERS, first_update)
+        assert second_opcode in opcodes[upd_param + 1 :]
+        assert context._accumulated_duration == CONTROL_SEQUENCER_DATA.grid_time
+
+    @pytest.mark.parametrize("qblox_model", [None], indirect=True)
+    def test_play_applies_pending_phase(self, qblox_model):
+        """A `play` applies the pending shift, so a following shift needs no `upd_param`."""
+        drive_channel = qblox_model.get_qubit(0).get_drive_channel()
+        context = self._phase_context()
+        pulse = Pulse(drive_channel, PulseShapeType.GAUSSIAN, width=100e-9, rise=1.0 / 3.0)
+
+        context.shift_phase(PhaseShift(drive_channel, 0.5))
+        context.waveform(pulse, drive_channel)
+        context.shift_phase(PhaseShift(drive_channel, 0.25))
+
+        assert self._opcodes(context) == [
+            Opcode.SET_NCO_PHASE_OFFSET,
+            Opcode.PLAY,
+            Opcode.SET_NCO_PHASE_OFFSET,
+        ]
+        assert context.duration == 100
+
+    @staticmethod
+    def _play_starts_after_sync(context):
+        """Start time of each `play`, from the emitted Q1ASM, counted from the last
+        `wait_sync` (or from the start if there is none)."""
+        time, starts = 0, []
+        for inst in context.sequence_builder.q1asm_instructions:
+            if inst.opcode == Opcode.WAIT_SYNC:
+                time, starts = 0, []
+            elif inst.opcode == Opcode.PLAY:
+                starts.append(time)
+            if inst.opcode in (Opcode.WAIT, Opcode.UPDATE_PARAMETERS, Opcode.PLAY):
+                time += inst.operands[-1]
+        return starts
+
+    @pytest.mark.parametrize("qblox_model", [None], indirect=True)
+    @pytest.mark.parametrize(
+        "pending_phase",
+        [pytest.param(Variable("phase"), id="register"), pytest.param(0.5, id="fixed")],
+    )
+    @pytest.mark.parametrize("dynamic", [False, True], ids=["static-sync", "dynamic-sync"])
+    def test_pending_phase_before_synchronize_keeps_pulses_aligned(
+        self, qblox_model, pending_phase, dynamic
+    ):
+        """Regression: channel A has a phase update pending at a `Synchronize(A, B)`, then
+        each channel shifts its phase and plays an equal pulse.
+
+        The pending update is applied before the padding is worked out, so it is not applied
+        by A's next shift after the barrier, and both pulses start together.
+        """
+        first = qblox_model.get_qubit(0).get_drive_channel()
+        second = qblox_model.get_qubit(1).get_drive_channel()
+        contexts = {first: self._phase_context(), second: self._phase_context()}
+        pulse = {
+            channel: Pulse(channel, PulseShapeType.GAUSSIAN, width=100e-9, rise=1.0 / 3.0)
+            for channel in contexts
+        }
+
+        if dynamic:
+            contexts[second].ledger("iter")
+        contexts[first].shift_phase(PhaseShift(first, pending_phase))
+        QbloxContext.synchronize(Synchronize([first, second]), contexts)
+        for channel, context in contexts.items():
+            context.shift_phase(PhaseShift(channel, 0.25))
+            context.waveform(pulse[channel], channel)
+
+        starts = [self._play_starts_after_sync(context) for context in contexts.values()]
+        assert starts[0] == starts[1]
+        assert self._opcodes(contexts[first]).count(Opcode.UPDATE_PARAMETERS) == 1
+
+    @staticmethod
+    def _loop_context(inst):
+        iter_name = f"{hash(inst)}"
+        alloc_mgr = AllocationManager()
+        alloc_mgr.reg_alloc("phase")
+        alloc_mgr.reg_alloc(iter_name)
+        alloc_mgr.labels[iter_name] = "loop_label"
+        iter_bounds = {iter_name: IterBound(start=1, step=1, end=10, count=10)}
+        return QbloxContext(ReadWriteResult(), iter_bounds, alloc_mgr=alloc_mgr)
+
+    @pytest.mark.parametrize("qblox_model", [None], indirect=True)
+    @pytest.mark.parametrize("pending", [True, False], ids=["pending", "not-pending"])
+    def test_enter_repeat_resets_and_applies_phase_after_sync(self, qblox_model, pending):
+        """Every channel takes the same `upd_param` at the start of a shot, so the reset is
+        never pending alongside the shot's first phase shift."""
+        drive_channel = qblox_model.get_qubit(0).get_drive_channel()
+        inst = Repeat(10, passive_reset_time=100e-6)
+        context = self._loop_context(inst)
+
+        if pending:
+            context.shift_phase(PhaseShift(drive_channel, 0.5))
+        QbloxContext.enter_repeat(inst, {drive_channel: context})
+
+        opcodes = self._opcodes(context)
+        label = opcodes.index(Opcode.ADDRESS)
+        assert opcodes[label:] == [
+            Opcode.ADDRESS,
+            Opcode.WAIT_SYNC,
+            Opcode.RESET_PHASE,
+            Opcode.UPDATE_PARAMETERS,
+        ]
+        # A shift from before the loop is applied once, before the loop starts.
+        assert opcodes[:label].count(Opcode.UPDATE_PARAMETERS) == int(pending)
+        assert context.phase == 0
+        assert context.duration == CONTROL_SEQUENCER_DATA.grid_time
+
+    @staticmethod
+    def _timed_before_plays(context):
+        """Start time of each `play`, from the emitted Q1ASM, on the first iteration."""
+        time, starts = 0, []
+        for inst in context.sequence_builder.q1asm_instructions:
+            if inst.opcode == Opcode.PLAY:
+                starts.append(time)
+            if inst.opcode in (Opcode.WAIT, Opcode.UPDATE_PARAMETERS, Opcode.PLAY):
+                time += inst.operands[-1]
+        return starts
+
+    @staticmethod
+    def _iteration_length(context):
+        """Time one iteration of a sweep takes, from the emitted Q1ASM: the timed
+        instructions between the loop's label and its jump back."""
+        instructions = context.sequence_builder.q1asm_instructions
+        label = next(
+            i
+            for i, inst in enumerate(instructions)
+            if inst.opcode == Opcode.ADDRESS and inst.operands == ("loop_label",)
+        )
+        return sum(
+            inst.operands[-1]
+            for inst in instructions[label:]
+            if inst.opcode in (Opcode.WAIT, Opcode.UPDATE_PARAMETERS, Opcode.PLAY)
+        )
+
+    @staticmethod
+    def _emit_body(context, channel, body):
+        pulse = Pulse(channel, PulseShapeType.GAUSSIAN, width=100e-9, rise=1.0 / 3.0)
+        for op in body:
+            if op == "play":
+                context.waveform(pulse, channel)
+            else:
+                context.shift_phase(PhaseShift(channel, Variable("phase")))
+
+    @pytest.mark.parametrize("qblox_model", [None], indirect=True)
+    @pytest.mark.parametrize(
+        "update",
+        [
+            pytest.param(Variable("phase"), id="register"),
+            pytest.param(0.5, id="fixed"),
+            pytest.param(None, id="reset"),
+        ],
+    )
+    def test_phase_update_in_a_sweep_is_applied_straight_away(self, qblox_model, update):
+        """Inside a sweep body each phase update gets its own booked `upd_param`, as on
+        `main`, so none is ever pending across the loop's back-edge."""
+        drive_channel = qblox_model.get_qubit(0).get_drive_channel()
+        inst = Sweep(SweepValue("x", np.arange(10)))
+        context = self._loop_context(inst)
+
+        QbloxContext.enter_sweep(inst, {drive_channel: context})
+        if update is None:
+            context.reset_phase()
+        else:
+            context.shift_phase(PhaseShift(drive_channel, update))
+        QbloxContext.exit_sweep(inst, {drive_channel: context})
+
+        opcodes = self._opcodes(context)
+        update_opcode = (
+            Opcode.RESET_PHASE if update is None else Opcode.SET_NCO_PHASE_OFFSET
+        )
+        assert opcodes.index(Opcode.UPDATE_PARAMETERS) > opcodes.index(update_opcode)
+        assert opcodes.count(Opcode.UPDATE_PARAMETERS) == 1
+        assert context.duration == CONTROL_SEQUENCER_DATA.grid_time
+        assert not context._phase_pending
+
+    @pytest.mark.parametrize("qblox_model", [None], indirect=True)
+    def test_parallel_sweep_bodies_keep_the_same_iteration_length(self, qblox_model):
+        """Two channels sweep `play; shift` and `shift; play`.
+
+        Each shift is applied
+        straight away, so both iterations last 104 ns, as on `main`.
+        """
+        first = qblox_model.get_qubit(0).get_drive_channel()
+        second = qblox_model.get_qubit(1).get_drive_channel()
+        inst = Sweep(SweepValue("x", np.arange(10)))
+        contexts = {first: self._loop_context(inst), second: self._loop_context(inst)}
+
+        QbloxContext.enter_sweep(inst, contexts)
+        self._emit_body(contexts[first], first, ["play", "shift"])
+        self._emit_body(contexts[second], second, ["shift", "play"])
+        QbloxContext.exit_sweep(inst, contexts)
+
+        grid_time = CONTROL_SEQUENCER_DATA.grid_time
+        for context in contexts.values():
+            assert self._iteration_length(context) == 100 + grid_time
+            assert context.duration == 100 + grid_time
+
+    @pytest.mark.parametrize("qblox_model", [None], indirect=True)
+    @pytest.mark.parametrize("pending", [True, False], ids=["pending", "not-pending"])
+    def test_enter_sweep_applies_a_pending_phase_on_every_channel(
+        self, qblox_model, pending
+    ):
+        """If any channel has an update pending when a sweep starts, every channel gets one
+        booked `upd_param` before the loop's label, so nothing moves relative to anything
+        else."""
+        first = qblox_model.get_qubit(0).get_drive_channel()
+        second = qblox_model.get_qubit(1).get_drive_channel()
+        inst = Sweep(SweepValue("x", np.arange(10)))
+        contexts = {first: self._loop_context(inst), second: self._loop_context(inst)}
+
+        if pending:
+            contexts[first].shift_phase(PhaseShift(first, 0.5))
+        QbloxContext.enter_sweep(inst, contexts)
+
+        for context in contexts.values():
+            opcodes = self._opcodes(context)
+            label = opcodes.index(Opcode.ADDRESS)
+            assert opcodes[:label].count(Opcode.UPDATE_PARAMETERS) == int(pending)
+            assert context.duration == CONTROL_SEQUENCER_DATA.grid_time * int(pending)
+            assert not context._phase_pending
+
+    @pytest.mark.parametrize("qblox_model", [None], indirect=True)
+    def test_pending_phase_before_a_sweep_keeps_synchronised_pulses_aligned(
+        self, qblox_model
+    ):
+        """Regression: channel A has a register shift pending before a sweep and another at
+        the start of its body, then A and B synchronise and play equal pulses. The entry
+        `upd_param` is booked before the synchronisation inside the body is worked out, so
+        the pulses start together and both loops have the same length."""
+        first = qblox_model.get_qubit(0).get_drive_channel()
+        second = qblox_model.get_qubit(1).get_drive_channel()
+        inst = Sweep(SweepValue("x", np.arange(10)))
+        contexts = {first: self._loop_context(inst), second: self._loop_context(inst)}
+        pulse = {
+            channel: Pulse(channel, PulseShapeType.GAUSSIAN, width=100e-9, rise=1.0 / 3.0)
+            for channel in contexts
+        }
+
+        contexts[first].shift_phase(PhaseShift(first, Variable("phase")))
+        QbloxContext.enter_sweep(inst, contexts)
+        contexts[first].shift_phase(PhaseShift(first, Variable("phase")))
+        QbloxContext.synchronize(Synchronize([first, second]), contexts)
+        for channel, context in contexts.items():
+            context.waveform(pulse[channel], channel)
+        QbloxContext.exit_sweep(inst, contexts)
+
+        starts = [self._timed_before_plays(context) for context in contexts.values()]
+        lengths = [self._iteration_length(context) for context in contexts.values()]
+        assert starts[0] == starts[1]
+        assert lengths[0] == lengths[1]
+
+    @staticmethod
+    def _timed_total(context):
+        return sum(
+            inst.operands[0]
+            for inst in context.sequence_builder.q1asm_instructions
+            if inst.opcode in (Opcode.UPDATE_PARAMETERS, Opcode.WAIT)
+        )
+
+    @pytest.mark.parametrize(
+        "duration, expected",
+        [
+            pytest.param(Q1ASM_DATA.max_wait_time, Q1ASM_DATA.max_wait_time, id="max"),
+            pytest.param(
+                2 * Q1ASM_DATA.max_wait_time, 2 * Q1ASM_DATA.max_wait_time, id="2x-max"
+            ),
+            pytest.param(
+                Q1ASM_DATA.max_wait_time + 4, Q1ASM_DATA.max_wait_time + 4, id="max-plus-4"
+            ),
+            pytest.param(
+                Q1ASM_DATA.max_wait_time + 2, Q1ASM_DATA.max_wait_time + 4, id="rounds-up"
+            ),
+            pytest.param(2, 4, id="below-grid-time"),
+        ],
+    )
+    def test_wait_imm_emits_the_exact_duration(self, duration, expected):
+        """An exact multiple of the maximum wait gets no extra `wait`.
+
+        Only a nonzero remainder below the grid time is rounded up.
+        """
+        context = QbloxContext(ReadWriteResult(), {})
+
+        context.wait_imm(duration)
+
+        waits = [inst.operands[0] for inst in context.sequence_builder.q1asm_instructions]
+        assert 0 not in waits
+        assert sum(waits) == expected
+
+    @pytest.mark.parametrize("qblox_model", [None], indirect=True)
+    @pytest.mark.parametrize(
+        "passive_reset_ns",
+        [0, 10_000, Q1ASM_DATA.max_wait_time, Q1ASM_DATA.max_wait_time + 4],
+    )
+    @pytest.mark.parametrize("pending", [True, False], ids=["pending", "not-pending"])
+    def test_exit_repeat_waits_the_passive_reset_and_leaves_a_pending_phase(
+        self, qblox_model, passive_reset_ns, pending
+    ):
+        """The end of a shot is only the passive reset `wait`, whether or not a phase update
+        is pending, so every channel takes the same time.
+
+        A pending update is left for the next shot's `reset_ph`, which overrides it.
+        """
+        drive_channel = qblox_model.get_qubit(0).get_drive_channel()
+        inst = Repeat(10, passive_reset_time=passive_reset_ns * 1e-9)
+        context = self._loop_context(inst)
+
+        if pending:
+            context.shift_phase(PhaseShift(drive_channel, 0.5))
+        QbloxContext.exit_repeat(inst, {drive_channel: context})
+
+        assert Opcode.UPDATE_PARAMETERS not in self._opcodes(context)
+        assert self._timed_total(context) == passive_reset_ns
+        assert context._phase_pending == pending
+
     @pytest.mark.parametrize("qblox_model", [None], indirect=True)
     def test_timeline_is_empty_array_when_nothing_is_recorded(self, qblox_model):
         drive_channel = qblox_model.get_qubit(0).get_drive_channel()
@@ -577,6 +956,72 @@ def test_timeline_records_square_pulse_when_debug_enabled(qblox_model, backend_t
     expected = (0.5 + drive_channel.bias) * np.exp(1j * np.pi / 2)
     assert samples.size == 100
     np.testing.assert_allclose(samples, expected)
+
+
+def _play_start_times(program: str) -> list[int]:
+    """Start time of each `play` in the first shot, in ns after the shot's `wait_sync`.
+
+    Worked out by adding up the durations in the emitted Q1ASM, so it catches time an
+    instruction takes even if the codegen's ledger doesn't count it. Stops at the first jump
+    or loop, so it only covers straight-line code.
+    """
+    timed = {"wait", "upd_param", "play", "acquire", "acquire_weighed"}
+    time, starts, in_shot = 0, [], False
+    for line in program.splitlines():
+        opcode, _, operands = line.split("#")[0].strip().partition(" ")
+        if opcode == "wait_sync":
+            time, in_shot = 0, True
+        elif not in_shot:
+            continue
+        elif opcode in {"jmp", "jlt", "jge", "loop", "stop"}:
+            break
+        else:
+            if opcode == "play":
+                starts.append(time)
+            if opcode in timed:
+                time += int(operands.split(",")[-1])
+    return starts
+
+
+@pytest.mark.parametrize("qblox_model", [None], indirect=True)
+@pytest.mark.parametrize("backend_type", [QbloxBackend1, QbloxBackend2])
+def test_phase_shifts_do_not_delay_pulses(qblox_model, backend_type):
+    """Two channels play the same pulses, one with phase shifts in between.
+
+    The shifts take no time in the IR, so both channels must play at the same times.
+    """
+    shifted = qblox_model.get_qubit(0).get_drive_channel()
+    plain = qblox_model.get_qubit(1).get_drive_channel()
+    builder = qblox_model.create_builder()
+    for phase in (np.pi / 2, np.pi / 3, np.pi / 4):
+        builder.add(PhaseShift(shifted, phase))
+        for channel in (shifted, plain):
+            builder.add(
+                Pulse(
+                    channel,
+                    PulseShapeType.GAUSSIAN,
+                    width=100e-9,
+                    rise=1.0 / 3.0,
+                    ignore_channel_scale=True,
+                )
+            )
+
+    executable = do_emit(qblox_model, backend_type, builder, debug=True)
+
+    packages = executable.programs[0].packages
+    shifted_timeline = packages[shifted.full_id()].timeline
+    plain_timeline = packages[plain.full_id()].timeline
+    assert shifted_timeline.size == plain_timeline.size
+    np.testing.assert_allclose(
+        np.nonzero(np.abs(shifted_timeline) > 1e-9),
+        np.nonzero(np.abs(plain_timeline) > 1e-9),
+    )
+
+    # Check the emitted instructions too, not just the codegen's own timing records.
+    shifted_starts = _play_start_times(packages[shifted.full_id()].sequence.program)
+    plain_starts = _play_start_times(packages[plain.full_id()].sequence.program)
+    assert len(shifted_starts) == 3
+    assert shifted_starts == plain_starts
 
 
 def _square_measure_builder(qblox_model):
