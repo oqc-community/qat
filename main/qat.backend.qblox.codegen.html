@@ -6,7 +6,7 @@
   <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>qat.backend.qblox.codegen module &mdash; qat-compiler 3.0.0.post475.dev20261214093134 documentation</title>
+  <title>qat.backend.qblox.codegen module &mdash; qat-compiler 3.0.0.post476.dev20261214131824 documentation</title>
       <link rel="stylesheet" type="text/css" href="_static/pygments.css?v=bb4b49ea" />
       <link rel="stylesheet" type="text/css" href="_static/css/theme.css?v=9edc463e" />
       <link rel="stylesheet" type="text/css" href="_static/graphviz.css?v=4ae1632d" />
@@ -907,7 +907,10 @@ block construction)</p>
 <dl class="py method">
 <dt class="sig sig-object py" id="qat.backend.qblox.codegen.QbloxContext.reset_phase">
 <span class="sig-name descname"><span class="pre">reset_phase</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#qat.backend.qblox.codegen.QbloxContext.reset_phase" title="Link to this definition"></a></dt>
-<dd></dd></dl>
+<dd><p>Resets the NCO phase without taking any time.</p>
+<p>Like a shift, it is applied by the next <cite>play</cite>, <cite>upd_param</cite> or acquire, after any
+phase update already pending.</p>
+</dd></dl>
 
 <dl class="py method">
 <dt class="sig sig-object py" id="qat.backend.qblox.codegen.QbloxContext.shift_frequency">
@@ -917,12 +920,28 @@ block construction)</p>
 <dl class="py method">
 <dt class="sig sig-object py" id="qat.backend.qblox.codegen.QbloxContext.shift_phase">
 <span class="sig-name descname"><span class="pre">shift_phase</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">inst</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#qat.backend.qblox.codegen.QbloxContext.shift_phase" title="Link to this definition"></a></dt>
-<dd></dd></dl>
+<dd><p>Shifts the NCO phase without taking any time.</p>
+<p>Emits only <cite>set_ph_delta</cite>, for immediate and register shifts alike. Q1 holds the
+change until the next <cite>play</cite>, <cite>upd_param</cite> or acquire applies it, and the phase only
+matters while something plays, so an <cite>upd_param</cite> here would only add time the IR
+doesn’t have.</p>
+<p>If another phase update is still pending, it is applied first with <cite>upd_param</cite>,
+since two pending updates can overwrite rather than add (COMPILER-1810). A pending
+update is also applied before a <cite>Synchronize</cite> (see <cite>synchronize</cite>).</p>
+<p>Inside a sweep body the shift is applied straight away with a booked <cite>upd_param</cite>,
+as before this change. The body is emitted once but runs on every iteration, so an
+update left pending at the end of one iteration would meet the next iteration’s
+updates, and timing fixes at the loop’s edges conflict with static
+synchronisation inside it.</p>
+</dd></dl>
 
 <dl class="py method">
 <dt class="sig sig-object py" id="qat.backend.qblox.codegen.QbloxContext.synchronize">
 <em class="property"><span class="k"><span class="pre">static</span></span><span class="w"> </span></em><span class="sig-name descname"><span class="pre">synchronize</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">inst</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">contexts</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#qat.backend.qblox.codegen.QbloxContext.synchronize" title="Link to this definition"></a></dt>
 <dd><p>Favours static time padding whenever possible, or else uses SYNC.</p>
+<p>Pending phase updates are applied first, with a booked <cite>upd_param</cite>. Otherwise the
+next phase update after the barrier would apply it, adding time on one channel
+after the padding was worked out, so channels aligned here would drift apart.</p>
 <p>TODO - Default to SYNC when Qblox supports finer grained SYNC groups</p>
 </dd></dl>
 
