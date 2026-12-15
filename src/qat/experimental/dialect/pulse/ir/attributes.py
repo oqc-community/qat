@@ -17,6 +17,8 @@ from xdsl.parser import AttrParser
 from xdsl.printer import Printer
 from xdsl.utils.exceptions import VerifyException
 
+from qat.model.post_processing import BG_KEY
+
 from .types import (
     PULSE_VAR_TYPE,
     AmplitudeType,
@@ -603,9 +605,9 @@ class DiscriminatorPolicyAttr(ParametrizedAttribute, ABC):
     """Parent class for all discriminator policies, which are used to determine how to
     process IQ values.
 
-    State labels are non-negative integers, with the exception of -1, which is reserved for
-    representing an unmapped state, such as IQ values which cannot be confidently mapped to
-    any state.
+    State labels are integers. A policy emits the label it was given for each state, so a
+    label is whatever the calibration calls that state. Negative labels mark states that
+    post-selection discards, such as a calibrated error state.
     """
 
     name = "pulse.discriminator_policy"
@@ -662,9 +664,9 @@ class MaximumLikelihoodPolicyAttr(DiscriminatorPolicyAttr):
     """A discriminator policy that discriminates between multiple states based on a maximum
     likelihood approach.
 
-    State labels are non-negative integers, each mapping to a center represented by a
-    complex number. Every IQ point can be assigned to the state label ``k`` with the highest
-    normalised likelihood:
+    Each state label is an integer mapping to a center represented by a complex number.
+    Every IQ point can be assigned to the state label ``k`` with the highest normalised
+    likelihood:
 
     .. math::
 
@@ -673,16 +675,15 @@ class MaximumLikelihoodPolicyAttr(DiscriminatorPolicyAttr):
 
     where :math:`\\nu` is the noise power (variance) ``noise_est``.
 
-    If the maximum likelihood is below a threshold ``p_min``, the IQ point is assigned to
-    the state ``-1`` (unmapped).
+    If the maximum likelihood is below a threshold ``p_min``, the runtime rejects the IQ
+    point and labels it :data:`~qat.model.post_processing.BG_KEY`.
 
-    :ivar state_centers: A list of the different state centers which map respectively to
-        their state labels, which are ordered from 0 to ``len(state_centers) - 1``. Each
-        center is represented by a complex number.
+    :ivar state_centers: The state centers, each represented by a complex number.
     :ivar noise_estimate: The noise power (variance) of the IQ values.
     :ivar p_min: The minimum normalised likelihood required to assign an IQ point to a
-        state label. If the maximum normalised likelihood is below this threshold, the IQ
-        point is assigned to the state ``-1`` (unmapped).
+        state label. If the maximum normalised likelihood is below this threshold, the
+        runtime rejects the IQ point.
+    :ivar state_keys: The state label of each state center, in the same order.
     """
 
     name = "pulse.maximum_likelihood_policy"
@@ -691,30 +692,37 @@ class MaximumLikelihoodPolicyAttr(DiscriminatorPolicyAttr):
     state_centers: ArrayAttr[ComplexData]
     noise_estimate: FloatData
     p_min: FloatData
+    state_keys: ArrayAttr[IntAttr]
 
     def __init__(
         self,
         state_centers: Iterable[complex | ComplexData],
         noise_estimate: float = 1.0,
         p_min: float = 0.0,
+        state_keys: Iterable[int] | None = None,
     ):
         """
-        :param state_centers: A list of the different state centers which map respectively
-            to their state labels, which are ordered from 0 to ``len(state_centers) - 1``.
-            Each center is represented by a complex number.
+        :param state_centers: The state centers, each represented by a complex number.
         :param noise_estimate: The noise power (variance) of the IQ values. Defaults to 1.0
             if not provided. Noise estimate is only important if ``p_min`` is set to a value
             greater than 0.0, as it is used to calculate the normalised likelihoods of the
             IQ points. If ``p_min`` is set to 0.0, the noise estimate is ignored.
         :param p_min: The minimum normalised likelihood required to assign an IQ point to a
             state label. If the maximum normalised likelihood is below this threshold, the
-            IQ point is assigned to the state ``-1`` (unmapped).
+            runtime rejects the IQ point.
+        :param state_keys: The state label of each state center, in the same order.
+            Defaults to ``0, 1, ..., len(state_centers) - 1``.
         """
         state_centers_data = ArrayAttr(
             ComplexData(c) if not isinstance(c, ComplexData) else c for c in state_centers
         )
+        if state_keys is None:
+            state_keys = range(len(state_centers_data))
         return super().__init__(
-            state_centers_data, FloatData(noise_estimate), FloatData(p_min)
+            state_centers_data,
+            FloatData(noise_estimate),
+            FloatData(p_min),
+            ArrayAttr(IntAttr(k) for k in state_keys),
         )
 
     def verify(self):
@@ -724,6 +732,20 @@ class MaximumLikelihoodPolicyAttr(DiscriminatorPolicyAttr):
 
         if len(self.state_centers) == 0:
             raise VerifyException("state_centers must contain at least one mapped state.")
+
+        keys = [k.data for k in self.state_keys]
+        if len(keys) != len(self.state_centers):
+            raise VerifyException(
+                f"state_keys must have one key per state center, but got {len(keys)} keys "
+                f"for {len(self.state_centers)} centers."
+            )
+        if len(set(keys)) != len(keys):
+            raise VerifyException(f"state_keys must be unique, but got {keys}.")
+        if BG_KEY in keys:
+            raise VerifyException(
+                f"state_keys must not contain {BG_KEY}, which the runtime reserves for "
+                f"shots rejected by p_min, but got {keys}."
+            )
 
         p_min_value = self.p_min.data
         if not (
@@ -739,7 +761,8 @@ class MaximumLikelihoodPolicyAttr(DiscriminatorPolicyAttr):
     def state_range(self) -> tuple[int, int]:
         """The range of state labels that the discriminator policy can discriminate
         between."""
-        return (-1, len(self.state_centers) - 1)
+        keys = [k.data for k in self.state_keys]
+        return (min(keys), max(keys))
 
 
 class ExternalPolicyAttr(DiscriminatorPolicyAttr):

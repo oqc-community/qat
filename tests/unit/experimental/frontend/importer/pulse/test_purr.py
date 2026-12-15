@@ -1620,6 +1620,7 @@ class TestPurrImporterDiscrimination:
     ) -> PostProcessingFactory:
         ch = hw.get_qubit(0).get_acquire_channel()
         key = ch.partial_id() if channel_id is None else channel_id
+        centroids = self.STATES if states is None else states
         pp = PostProcessingView(
             channel_to_disallowed_states={},
             known_channel_ids=frozenset({key}),
@@ -1627,7 +1628,8 @@ class TestPurrImporterDiscrimination:
                 key: DiscriminateData(
                     noise_est=noise_est,
                     p_min=p_min,
-                    state_centroids=self.STATES if states is None else states,
+                    state_centroids=centroids,
+                    state_keys=tuple(range(len(centroids))),
                 )
             },
         )
@@ -1673,7 +1675,10 @@ class TestPurrImporterDiscrimination:
             known_channel_ids=frozenset({acquire_channel_id}),
             channel_to_discriminate_data={
                 acquire_channel_id: DiscriminateData(
-                    noise_est=0.5, p_min=0.2, state_centroids=self.STATES
+                    noise_est=0.5,
+                    p_min=0.2,
+                    state_centroids=self.STATES,
+                    state_keys=tuple(range(len(self.STATES))),
                 )
             },
         )

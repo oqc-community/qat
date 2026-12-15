@@ -279,12 +279,13 @@ class _MeasurementAliasTracker:
                 )
             case MaximumLikelihoodPolicyAttr(
                 state_centers=state_centers,
+                state_keys=state_keys,
                 noise_estimate=noise_estimate,
                 p_min=p_min,
             ):
                 states = {
-                    i: MLDiscriminateParams(location=location.data)
-                    for i, location in enumerate(state_centers)
+                    key.data: MLDiscriminateParams(location=location.data)
+                    for key, location in zip(state_keys, state_centers, strict=True)
                 }
 
                 discriminate_instr = Discriminate(

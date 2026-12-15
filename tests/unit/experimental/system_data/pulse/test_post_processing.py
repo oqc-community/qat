@@ -13,10 +13,10 @@ from qat.experimental.system_data.canonical.schema import (
     QubitData,
 )
 from qat.experimental.system_data.pulse.post_processing import (
-    UNMAPPED_STATE_LABEL,
     DiscriminateData,
     PostProcessingView,
 )
+from qat.model.post_processing import BG_KEY
 
 
 def _make_system_data(
@@ -68,7 +68,10 @@ class TestPostProcessingDerive:
         assert pp.channel_to_disallowed_states == {}
         assert pp.channel_to_discriminate_data == {
             "ch0": DiscriminateData(
-                noise_est=1.0, p_min=0.0, state_centroids=(1 + 0j, -1 + 0j)
+                noise_est=1.0,
+                p_min=0.0,
+                state_centroids=(1 + 0j, -1 + 0j),
+                state_keys=(0, 1),
             )
         }
 
@@ -77,10 +80,13 @@ class TestPostProcessingDerive:
         pp = PostProcessingView.derive(
             _make_system_data(channel_id="ch0", post_process_method=method)
         )
-        assert pp.channel_to_disallowed_states == {"ch0": {2}}
+        assert pp.channel_to_disallowed_states == {"ch0": {-1}}
         assert pp.channel_to_discriminate_data == {
             "ch0": DiscriminateData(
-                noise_est=1.0, p_min=0.0, state_centroids=(1 + 0j, -1 + 0j, 0 + 0j)
+                noise_est=1.0,
+                p_min=0.0,
+                state_centroids=(1 + 0j, -1 + 0j, 0 + 0j),
+                state_keys=(0, 1, -1),
             )
         }
 
@@ -89,34 +95,35 @@ class TestPostProcessingDerive:
         pp = PostProcessingView.derive(
             _make_system_data(channel_id="ch0", post_process_method=method)
         )
-        assert pp.channel_to_disallowed_states == {"ch0": {1, 2}}
+        assert pp.channel_to_disallowed_states == {"ch0": {-1, -2}}
 
     @pytest.mark.parametrize(
-        "states, expected",
+        "states",
         [
-            ({-1: 0 + 0j, 0: 1 + 0j, 1: -1 + 0j}, {0}),
-            ({0: 1 + 0j, -1: 0 + 0j, 1: -1 + 0j}, {1}),
-            ({0: 1 + 0j, 1: -1 + 0j, -1: 0 + 0j}, {2}),
+            {-1: 0 + 0j, 0: 1 + 0j, 1: -1 + 0j},
+            {0: 1 + 0j, -1: 0 + 0j, 1: -1 + 0j},
+            {0: 1 + 0j, 1: -1 + 0j, -1: 0 + 0j},
         ],
     )
-    def test_negative_key_maps_to_its_calibration_position(self, states, expected):
-        """The emitted label is the centroid's position, wherever the key sits."""
+    def test_negative_key_is_disallowed_wherever_it_sits(self, states):
+        """The emitted label is the calibrated key, not the centroid's position."""
         pp = PostProcessingView.derive(
             _make_system_data(post_process_method=_max_likelihood(states))
         )
-        assert pp.channel_to_disallowed_states == {"ch0": expected}
+        assert pp.channel_to_disallowed_states == {"ch0": {-1}}
+        assert pp.channel_to_discriminate_data["ch0"].state_keys == tuple(states)
 
-    def test_non_zero_p_min_disallows_the_unmapped_label(self):
+    def test_non_zero_p_min_disallows_the_background_label(self):
         method = _max_likelihood({0: 1 + 0j, 1: -1 + 0j}, p_min=0.6)
         pp = PostProcessingView.derive(_make_system_data(post_process_method=method))
-        assert pp.channel_to_disallowed_states == {"ch0": {UNMAPPED_STATE_LABEL}}
+        assert pp.channel_to_disallowed_states == {"ch0": {BG_KEY}}
 
     def test_non_zero_p_min_combines_with_negative_keys(self):
         method = _max_likelihood({0: 1 + 0j, 1: -1 + 0j, -1: 0 + 0j}, p_min=0.6)
         pp = PostProcessingView.derive(_make_system_data(post_process_method=method))
-        assert pp.channel_to_disallowed_states == {"ch0": {UNMAPPED_STATE_LABEL, 2}}
+        assert pp.channel_to_disallowed_states == {"ch0": {BG_KEY, -1}}
 
-    def test_zero_p_min_leaves_the_unmapped_label_alone(self):
+    def test_zero_p_min_without_negative_keys_disallows_nothing(self):
         method = _max_likelihood({0: 1 + 0j, 1: -1 + 0j}, p_min=0.0)
         pp = PostProcessingView.derive(_make_system_data(post_process_method=method))
         assert pp.channel_to_disallowed_states == {}
@@ -136,7 +143,7 @@ class TestPostProcessingDerive:
         pp = PostProcessingView.derive(
             CanonicalSystemData(channels=channels, qubits=qubits)
         )
-        assert pp.channel_to_disallowed_states == {"ch0": {1}}
+        assert pp.channel_to_disallowed_states == {"ch0": {-1}}
 
     def test_multiple_qubits_both_channels_with_disallowed_states(self):
         method = _max_likelihood({0: 1 + 0j, -1: 0 + 0j})
@@ -154,15 +161,21 @@ class TestPostProcessingDerive:
             CanonicalSystemData(channels=channels, qubits=qubits)
         )
         assert pp.channel_to_disallowed_states == {
-            "ch0": {1},
-            "ch1": {1},
+            "ch0": {-1},
+            "ch1": {-1},
         }
         assert pp.channel_to_discriminate_data == {
             "ch0": DiscriminateData(
-                noise_est=1.0, p_min=0.0, state_centroids=(1 + 0j, 0 + 0j)
+                noise_est=1.0,
+                p_min=0.0,
+                state_centroids=(1 + 0j, 0 + 0j),
+                state_keys=(0, -1),
             ),
             "ch1": DiscriminateData(
-                noise_est=1.0, p_min=0.0, state_centroids=(1 + 0j, 0 + 0j)
+                noise_est=1.0,
+                p_min=0.0,
+                state_centroids=(1 + 0j, 0 + 0j),
+                state_keys=(0, -1),
             ),
         }
 
@@ -179,12 +192,15 @@ class TestPostProcessingDerive:
 
         assert pp.channel_to_discriminate_data == {
             "ch0": DiscriminateData(
-                noise_est=1.0, p_min=0.0, state_centroids=(1 + 0j, -1 + 0j, 0 + 0j)
+                noise_est=1.0,
+                p_min=0.0,
+                state_centroids=(1 + 0j, -1 + 0j, 0 + 0j),
+                state_keys=(0, 1, -1),
             )
         }
-        # The uncalibrated mode contributes nothing, so positions come from the calibrated
-        # mode alone and the negative key still resolves to its own centroid position.
-        assert pp.channel_to_disallowed_states == {"ch0": {2}}
+        # The uncalibrated mode contributes nothing, so the keys come from the calibrated
+        # mode alone.
+        assert pp.channel_to_disallowed_states == {"ch0": {-1}}
 
     def test_channel_shared_by_uncalibrated_modes_only_is_omitted(self):
         drive = ModeData(id="q0/drive", channel_id="ch0")
@@ -214,7 +230,10 @@ class TestPostProcessingDerive:
 
         assert pp.channel_to_discriminate_data == {
             "ch0": DiscriminateData(
-                noise_est=1.0, p_min=0.0, state_centroids=(1 + 0j, -0.2 + 0j)
+                noise_est=1.0,
+                p_min=0.0,
+                state_centroids=(1 + 0j, -0.2 + 0j),
+                state_keys=(0, -1),
             )
         }
 
@@ -245,10 +264,13 @@ class TestPostProcessingDerive:
 
         assert pp.channel_to_discriminate_data == {
             "ch0": DiscriminateData(
-                noise_est=1.0, p_min=0.0, state_centroids=(1 + 0j, -1 + 0j, 0 + 0j)
+                noise_est=1.0,
+                p_min=0.0,
+                state_centroids=(1 + 0j, -1 + 0j, 0 + 0j),
+                state_keys=(0, 1, -1),
             )
         }
-        assert pp.channel_to_disallowed_states == {"ch0": {2}}
+        assert pp.channel_to_disallowed_states == {"ch0": {-1}}
 
     @pytest.mark.parametrize("linear_first", [True, False])
     def test_linear_map_mode_on_another_qubit_does_not_mask_the_shared_channel(
@@ -287,10 +309,13 @@ class TestPostProcessingDerive:
 
         assert pp.channel_to_discriminate_data == {
             "ch0": DiscriminateData(
-                noise_est=1.0, p_min=0.0, state_centroids=(1 + 0j, 0 + 0j)
+                noise_est=1.0,
+                p_min=0.0,
+                state_centroids=(1 + 0j, 0 + 0j),
+                state_keys=(0, -1),
             )
         }
-        assert pp.channel_to_disallowed_states == {"ch0": {1}}
+        assert pp.channel_to_disallowed_states == {"ch0": {-1}}
 
     def test_differing_linear_map_modes_sharing_a_channel_do_not_raise(self):
         """Linear maps are not a calibration this view chooses between, so they cannot
@@ -358,12 +383,15 @@ class TestPostProcessingDerive:
         pp = PostProcessingView.derive(_make_system_data(post_process_method=method))
         assert pp.channel_to_discriminate_data == {
             "ch0": DiscriminateData(
-                noise_est=1.0, p_min=0.0, state_centroids=(1 + 0j, -1 + 0j)
+                noise_est=1.0,
+                p_min=0.0,
+                state_centroids=(1 + 0j, -1 + 0j),
+                state_keys=(0, 1),
             )
         }
 
     def test_discriminate_data_drops_labels(self):
-        """Labels are calibration metadata only; the emitted label is the position."""
+        """Labels are calibration metadata only; the emitted label is the key."""
         method = MaxLikelihoodMethodData(
             states=(
                 (0, MaxLikelihoodDiscriminateParams(location=1 + 0j, label="g")),
@@ -373,7 +401,10 @@ class TestPostProcessingDerive:
         pp = PostProcessingView.derive(_make_system_data(post_process_method=method))
         assert pp.channel_to_discriminate_data == {
             "ch0": DiscriminateData(
-                noise_est=1.0, p_min=0.0, state_centroids=(1 + 0j, -1 + 0j)
+                noise_est=1.0,
+                p_min=0.0,
+                state_centroids=(1 + 0j, -1 + 0j),
+                state_keys=(0, 1),
             )
         }
 
@@ -387,7 +418,7 @@ class TestPostProcessingLookup:
         )
 
     def test_known_channel_returns_disallowed_states(self, post_processing):
-        assert post_processing.disallowed_states_for_channel("ch0") == {2}
+        assert post_processing.disallowed_states_for_channel("ch0") == {-1}
 
     def test_unknown_channel_returns_empty_set(self, post_processing):
         assert post_processing.disallowed_states_for_channel("unknown") == set()

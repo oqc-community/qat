@@ -3,6 +3,7 @@
 """Tests the analysis to extract post-processing utilities from the IR to be applied at
 runtime."""
 
+import numpy as np
 import pytest
 from xdsl.dialects import func
 from xdsl.dialects.builtin import IntAttr, ModuleOp, i32
@@ -41,9 +42,11 @@ from qat.experimental.dialect.results.ir import (
 )
 from qat.experimental.dialect.results.ir.attributes import PostSelectPredicateAttr
 from qat.experimental.dialect.results.ir.types import RecordType, ResultsCollectionType
+from qat.ir.instruction_basetypes import ProcessAxis
 from qat.ir.instructions import Assign
 from qat.ir.measure import AcquireMode, Discriminate, Equalise, PostSelect
 from qat.model.post_processing import MaxLikelihoodMethod, MLDiscriminateParams
+from qat.runtime.post_processing import apply_discriminate_instruction
 
 
 @irdl_op_definition
@@ -458,6 +461,59 @@ class TestExtractPostProcessingSpecialCases:
             ),
             Discriminate(output_variable="acquire1", method=expected_method),
         ]
+
+    def test_maximum_likelihood_policy_keeps_the_state_keys(self):
+        """Tests that the lowered method is keyed by the policy's state keys, not by the
+        position of each state center."""
+        state_centers = [1 + 0j, -1 + 0j, 0 + 0j]
+        ml_policy = MaximumLikelihoodPolicyAttr(
+            state_centers=state_centers, state_keys=(0, 1, -1)
+        )
+
+        body = Block(arg_types=[_record_type_for("acquire1")])
+        ext1 = ExtractOp.value_from_record(body.args[0], "acquire1")
+        eq1 = EqualiseOp(ext1.result, EqualiseAttr(1 + 0j, 0 + 0j, 0 + 0j))
+        disc1 = DiscriminateOp(eq1.result, ml_policy)
+        rec = CreateOp.for_record(["acquire1"], [disc1.result])
+        body.add_ops([ext1, eq1, disc1, rec, YieldOp(rec.result)])
+
+        collection = _MockCollectionOp()
+        map_op = _make_map_op(collection.res, body)
+        module = _build_module(collection, map_op, func.ReturnOp())
+
+        result = extract_post_processing_instructions(module, (1000,))
+
+        discriminate = result.acquire_data["acquire1"].post_processing[-1]
+        assert {k: p.location for k, p in discriminate.method.states.items()} == {
+            0: 1 + 0j,
+            1: -1 + 0j,
+            -1: 0 + 0j,
+        }
+
+    def test_lowered_discriminate_returns_the_error_state_as_minus_one(self):
+        """Tests that a lowered ``(-1, 0, 1)`` calibration labels a shot nearest the error
+        centroid -1 when the runtime executes the discriminator."""
+        ml_policy = MaximumLikelihoodPolicyAttr(
+            state_centers=[1 + 0j, -1 + 0j, 0 + 0j], state_keys=(0, 1, -1)
+        )
+        body = Block(arg_types=[_record_type_for("acquire1")])
+        ext1 = ExtractOp.value_from_record(body.args[0], "acquire1")
+        disc1 = DiscriminateOp(ext1.result, ml_policy)
+        rec = CreateOp.for_record(["acquire1"], [disc1.result])
+        body.add_ops([ext1, disc1, rec, YieldOp(rec.result)])
+        collection = _MockCollectionOp()
+        module = _build_module(
+            collection, _make_map_op(collection.res, body), func.ReturnOp()
+        )
+
+        result = extract_post_processing_instructions(module, (1000,))
+        discriminate = result.acquire_data["acquire1"].post_processing[-1]
+
+        shots = np.array([0.9 + 0j, -0.9 + 0j, 0.05 + 0j])
+        labels, _ = apply_discriminate_instruction(
+            shots, discriminate, {ProcessAxis.SEQUENCE: -1}
+        )
+        assert labels.tolist() == [0, 1, -1]
 
     def test_create_results_array_creates_assign(self):
         """Tests that the analysis correctly handles a create results array operation."""

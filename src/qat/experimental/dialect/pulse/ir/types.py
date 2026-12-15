@@ -125,8 +125,8 @@ class StateKeyType(ParametrizedAttribute, TypeAttribute):
     that can be produced by a discrimination policy. For example:
 
     - A real-threshold discriminator produces states {0, 1}
-    - A maximum-likelihood discriminator produces states {-1, 0, ..., n-1}, where -1
-      represents an unmapped/ambiguous state
+    - A maximum-likelihood discriminator produces the state labels of its calibration,
+      such as {0, 1} or {-1, 0, 1} where -1 is a calibrated error state
 
     The parametrized bounds enable compile-time verification that downstream operations
     (like state mapping) cover all possible state outcomes.

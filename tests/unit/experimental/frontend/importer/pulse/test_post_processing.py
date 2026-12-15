@@ -21,8 +21,13 @@ def _make_discriminate_data(
     noise_est: float = 1.0,
     p_min: float = 0.0,
     centroids: tuple[complex, ...] = (),
+    keys: tuple[int, ...] | None = None,
 ) -> DiscriminateData:
-    return DiscriminateData(noise_est=noise_est, p_min=p_min, state_centroids=centroids)
+    if keys is None:
+        keys = tuple(range(len(centroids)))
+    return DiscriminateData(
+        noise_est=noise_est, p_min=p_min, state_centroids=centroids, state_keys=keys
+    )
 
 
 def _make_post_processing(
@@ -234,12 +239,15 @@ class TestPostProcessingFactoryPolicyFor:
         assert policy.noise_estimate.data == pytest.approx(0.5)
         assert policy.p_min.data == pytest.approx(0.2)
 
-    def test_state_range_spans_unmapped_to_last_state(self):
+    def test_state_range_follows_the_calibrated_keys(self):
         pp = _make_post_processing(
             channel_id="ch0",
-            discriminate_data=_make_discriminate_data(1.0, 0.0, (1 + 0j, -1 + 0j)),
+            discriminate_data=_make_discriminate_data(
+                1.0, 0.0, (1 + 0j, -1 + 0j, 0 + 0j), (0, 1, -1)
+            ),
         )
         policy = PostProcessingFactory(pp).policy_for("ch0")
+        assert [k.data for k in policy.state_keys] == [0, 1, -1]
         assert policy.state_range == (-1, 1)
 
     def test_policy_is_independent_of_post_selection_being_disabled(self):

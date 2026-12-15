@@ -64,6 +64,7 @@ class PostProcessingFactory:
             list(entry.state_centroids),
             noise_estimate=entry.noise_est,
             p_min=entry.p_min,
+            state_keys=entry.state_keys,
         )
 
     def post_select(

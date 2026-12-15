@@ -6,10 +6,7 @@ from qat.experimental.system_data.canonical.schema import (
     CanonicalSystemData,
     MaxLikelihoodMethodData,
 )
-
-UNMAPPED_STATE_LABEL = -1
-"""The state label a maximum-likelihood discriminator emits when the winning normalised
-likelihood falls below ``p_min``, i.e. when no centroid can be assigned confidently."""
+from qat.model.post_processing import BG_KEY
 
 
 @dataclass(frozen=True, slots=True)
@@ -17,23 +14,24 @@ class DiscriminateData:
     """The max-likelihood payload a channel is calibrated with.
 
     :ivar noise_est: Global Gaussian noise variance used in likelihood evaluation.
-    :ivar p_min: Minimum normalised likelihood required for acceptance. When non-zero, a
-        shot whose winning likelihood falls below it is emitted as
-        :data:`UNMAPPED_STATE_LABEL`.
-    :ivar state_centroids: The calibrated IQ-plane centroids, in calibration order. A
-        discriminator labels a shot by the **position** of the centroid it is nearest.
+    :ivar p_min: Minimum normalised likelihood required for acceptance. When non-zero, the
+        runtime rejects a shot whose winning likelihood falls below it.
+    :ivar state_centroids: The calibrated IQ-plane centroids, in calibration order.
+    :ivar state_keys: The calibrated state label of each centroid, in the same order. A
+        discriminator labels a shot with the key of the centroid it is nearest.
     """
 
     noise_est: float
     p_min: float
     state_centroids: tuple[complex, ...]
+    state_keys: tuple[int, ...]
 
 
 def _discriminate_data(method: MaxLikelihoodMethodData) -> DiscriminateData:
     """Extract the discriminate payload for a calibrated max-likelihood method.
 
-    Every calibrated centroid is kept, in calibration order. Discrimination assigns an
-    IQ value to whichever centroid it is nearest.
+    Every calibrated centroid is kept, in calibration order, with its calibration key.
+    Discrimination assigns an IQ value to the key of whichever centroid it is nearest.
 
     An affine IQ pre-transform is rejected. The centroids of a method
     carrying one are calibrated in the transformed frame, so discriminating against them
@@ -56,25 +54,24 @@ def _discriminate_data(method: MaxLikelihoodMethodData) -> DiscriminateData:
         noise_est=method.noise_est,
         p_min=method.p_min,
         state_centroids=tuple(params.location for _, params in method.states),
+        state_keys=tuple(key for key, _ in method.states),
     )
 
 
 def _disallowed_labels(method: MaxLikelihoodMethodData) -> set[int]:
     """Map a calibrated method onto the state labels post-selection must discard.
 
-    A discriminator built from this method labels its centroids **positionally**: the
-    ``i``-th centroid in calibration order is emitted as label ``i``.
-
-    When ``p_min`` is non-zero the discriminator can additionally decline to classify a
-    shot, emitting :data:`UNMAPPED_STATE_LABEL`. Those shots are ambiguous by
-    construction and are always discarded.
+    A discriminator built from this method emits the calibrated key of each centroid, and
+    negative keys mark disallowed states. When ``p_min`` is non-zero the runtime can also
+    reject a shot, labelling it :data:`~qat.model.post_processing.BG_KEY`. That label is
+    listed so post-selection is still applied for such a method.
 
     :param method: The channel's calibrated max-likelihood method.
     :returns: The set of emitted state labels that should be post-selected out.
     """
-    labels = {index for index, (key, _) in enumerate(method.states) if key < 0}
+    labels = {key for key, _ in method.states if key < 0}
     if method.p_min > 0.0:
-        labels.add(UNMAPPED_STATE_LABEL)
+        labels.add(BG_KEY)
     return labels
 
 
@@ -82,17 +79,15 @@ def _disallowed_labels(method: MaxLikelihoodMethodData) -> set[int]:
 class PostProcessingView:
     """Post-processing configuration derived from a :class:`CanonicalSystemData`.
 
-    A discriminator only assigns an IQ value to its nearest calibrated centroid,
-    labelling centroids by their position in calibration order; it carries no notion
-    of which outcomes are wanted.
+    A discriminator only assigns an IQ value to the key of its nearest calibrated centroid;
+    it carries no notion of which outcomes are wanted.
     The calibrated integer keys, which encode exactly that, are resolved here into the
-    emitted labels post-selection must discard.
+    state labels post-selection must discard.
 
     :ivar channel_to_disallowed_states: Mapping from logical channel identifier
-        (``mode.channel_id`` in the canonical schema) to the set of **emitted state
-        labels** that should be post-processed out. These are positions in the
-        ``channel_to_discriminate_data`` centroid ordering, not the calibrated keys they
-        were derived from, plus :data:`UNMAPPED_STATE_LABEL` when ``p_min`` is non-zero.
+        (``mode.channel_id`` in the canonical schema) to the set of **state labels**
+        that should be post-processed out. These are the negative calibrated keys, plus
+        :data:`~qat.model.post_processing.BG_KEY` when the channel's ``p_min`` is non-zero.
         Channels with nothing to discard are omitted.
     :ivar channel_to_discriminate_data: Mapping from logical channel identifier
         (``mode.channel_id`` in the canonical schema) to the single

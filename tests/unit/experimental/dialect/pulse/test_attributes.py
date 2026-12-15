@@ -36,6 +36,7 @@ from qat.experimental.dialect.pulse.ir.attributes import (
     RealThresholdPolicyAttr,
     StateMapDictAttr,
 )
+from qat.model.post_processing import BG_KEY
 
 
 class TestTimeAttr:
@@ -828,7 +829,8 @@ class TestMaximumLikelihoodPolicyAttr:
         assert attr.noise_estimate.data == 1.0
         assert isinstance(attr.p_min, FloatData)
         assert attr.p_min.data == 0.0
-        assert attr.state_range == (-1, 1)
+        assert attr.state_range == (0, 1)
+        assert [k.data for k in attr.state_keys] == [0, 1]
 
     def test_instantiation_with_valid_centers_and_custom_args(self):
         """Tests that the attribute can be instantiated with valid parameters and custom
@@ -848,7 +850,35 @@ class TestMaximumLikelihoodPolicyAttr:
         assert attr.noise_estimate.data == 0.1
         assert isinstance(attr.p_min, FloatData)
         assert attr.p_min.data == 0.05
-        assert attr.state_range == (-1, 2)
+        assert attr.state_range == (0, 2)
+
+    def test_state_keys_set_the_state_range(self):
+        """A calibrated error state keeps its negative key."""
+
+        attr = MaximumLikelihoodPolicyAttr(
+            state_centers=(0.0 + 0.5j, 1.0 + 0.0j, -1.0 - 0.5j), state_keys=(0, 1, -1)
+        )
+        attr.verify()
+
+        assert [k.data for k in attr.state_keys] == [0, 1, -1]
+        assert attr.state_range == (-1, 1)
+
+    @pytest.mark.parametrize("state_keys", [(0,), (0, 1, 2), (0, 0)])
+    def test_verify_raises_verification_error_for_invalid_state_keys(self, state_keys):
+        """Tests that the attribute needs one unique key per state center."""
+
+        with pytest.raises(VerifyException, match="state_keys must"):
+            MaximumLikelihoodPolicyAttr(
+                state_centers=(0.0 + 0.5j, 1.0 + 0.0j), state_keys=state_keys
+            ).verify()
+
+    def test_verify_raises_verification_error_for_reserved_background_key(self):
+        """Tests that the attribute rejects the key the runtime reserves for p_min."""
+
+        with pytest.raises(VerifyException, match="state_keys must not contain -99"):
+            MaximumLikelihoodPolicyAttr(
+                state_centers=(0.0 + 0.5j, 1.0 + 0.0j), state_keys=(0, BG_KEY)
+            ).verify()
 
     def test_verify_raises_verification_error_for_empty_state_centers(self):
         """Tests that the attribute rejects an empty set of state centers."""
