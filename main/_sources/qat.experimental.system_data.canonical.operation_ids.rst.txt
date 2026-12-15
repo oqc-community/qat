@@ -1,0 +1,7 @@
+qat.experimental.system\_data.canonical.operation\_ids module
+=============================================================
+
+.. automodule:: qat.experimental.system_data.canonical.operation_ids
+   :members:
+   :show-inheritance:
+   :undoc-members:
