@@ -6,7 +6,7 @@
   <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>qat.experimental.dialect.pulse.ir.attributes module &mdash; qat-compiler 3.0.0.post480.dev20261215104233 documentation</title>
+  <title>qat.experimental.dialect.pulse.ir.attributes module &mdash; qat-compiler 3.0.0.post481.dev20261215112542 documentation</title>
       <link rel="stylesheet" type="text/css" href="_static/pygments.css?v=bb4b49ea" />
       <link rel="stylesheet" type="text/css" href="_static/css/theme.css?v=9edc463e" />
       <link rel="stylesheet" type="text/css" href="_static/graphviz.css?v=4ae1632d" />
@@ -836,9 +836,9 @@ two-element tuple.</p>
 <dd><p>Bases: <code class="xref py py-class docutils literal notranslate"><span class="pre">ParametrizedAttribute</span></code>, <code class="xref py py-class docutils literal notranslate"><span class="pre">ABC</span></code></p>
 <p>Parent class for all discriminator policies, which are used to determine how to
 process IQ values.</p>
-<p>State labels are non-negative integers, with the exception of -1, which is reserved for
-representing an unmapped state, such as IQ values which cannot be confidently mapped to
-any state.</p>
+<p>State labels are integers. A policy emits the label it was given for each state, so a
+label is whatever the calibration calls that state. Negative labels mark states that
+post-selection discards, such as a calibrated error state.</p>
 <dl class="py attribute">
 <dt class="sig sig-object py" id="qat.experimental.dialect.pulse.ir.attributes.DiscriminatorPolicyAttr.POLICY_NAME">
 <span class="sig-name descname"><span class="pre">POLICY_NAME</span></span><em class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><code class="xref py py-data docutils literal notranslate"><span class="pre">ClassVar</span></code><span class="pre">[</span><code class="xref py py-class docutils literal notranslate"><span class="pre">str</span></code><span class="pre">]</span></em><a class="headerlink" href="#qat.experimental.dialect.pulse.ir.attributes.DiscriminatorPolicyAttr.POLICY_NAME" title="Link to this definition"></a></dt>
@@ -1020,43 +1020,42 @@ Raise a VerifyException otherwise.</p>
 
 <dl class="py class">
 <dt class="sig sig-object py" id="qat.experimental.dialect.pulse.ir.attributes.MaximumLikelihoodPolicyAttr">
-<em class="property"><span class="k"><span class="pre">class</span></span><span class="w"> </span></em><span class="sig-name descname"><span class="pre">MaximumLikelihoodPolicyAttr</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">state_centers</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">noise_estimate</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">1.0</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">p_min</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">0.0</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#qat.experimental.dialect.pulse.ir.attributes.MaximumLikelihoodPolicyAttr" title="Link to this definition"></a></dt>
+<em class="property"><span class="k"><span class="pre">class</span></span><span class="w"> </span></em><span class="sig-name descname"><span class="pre">MaximumLikelihoodPolicyAttr</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">state_centers</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">noise_estimate</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">1.0</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">p_min</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">0.0</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">state_keys</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#qat.experimental.dialect.pulse.ir.attributes.MaximumLikelihoodPolicyAttr" title="Link to this definition"></a></dt>
 <dd><p>Bases: <a class="reference internal" href="#qat.experimental.dialect.pulse.ir.attributes.MaximumLikelihoodPolicyAttr" title="qat.experimental.dialect.pulse.ir.attributes.MaximumLikelihoodPolicyAttr"><code class="xref py py-class docutils literal notranslate"><span class="pre">MaximumLikelihoodPolicyAttr</span></code></a></p>
 <p>A discriminator policy that discriminates between multiple states based on a maximum
 likelihood approach.</p>
-<p>State labels are non-negative integers, each mapping to a center represented by a
-complex number. Every IQ point can be assigned to the state label <code class="docutils literal notranslate"><span class="pre">k</span></code> with the highest
-normalised likelihood:</p>
+<p>Each state label is an integer mapping to a center represented by a complex number.
+Every IQ point can be assigned to the state label <code class="docutils literal notranslate"><span class="pre">k</span></code> with the highest normalised
+likelihood:</p>
 <div class="math notranslate nohighlight">
 \[\tilde{p}_k(z) = \frac{L_k(z)}{\sum_j L_j(z)},
 \quad L_k(z) = \exp\!\left(-\frac{|z - \mathrm{loc}_k|^2}{2\,\nu}\right)\]</div>
 <p>where <span class="math notranslate nohighlight">\(\nu\)</span> is the noise power (variance) <code class="docutils literal notranslate"><span class="pre">noise_est</span></code>.</p>
-<p>If the maximum likelihood is below a threshold <code class="docutils literal notranslate"><span class="pre">p_min</span></code>, the IQ point is assigned to
-the state <code class="docutils literal notranslate"><span class="pre">-1</span></code> (unmapped).</p>
+<p>If the maximum likelihood is below a threshold <code class="docutils literal notranslate"><span class="pre">p_min</span></code>, the runtime rejects the IQ
+point and labels it <a class="reference internal" href="qat.model.post_processing.html#qat.model.post_processing.BG_KEY" title="qat.model.post_processing.BG_KEY"><code class="xref py py-data docutils literal notranslate"><span class="pre">BG_KEY</span></code></a>.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Variables<span class="colon">:</span></dt>
 <dd class="field-odd"><ul class="simple">
-<li><p><strong>state_centers</strong> – A list of the different state centers which map respectively to
-their state labels, which are ordered from 0 to <code class="docutils literal notranslate"><span class="pre">len(state_centers)</span> <span class="pre">-</span> <span class="pre">1</span></code>. Each
-center is represented by a complex number.</p></li>
+<li><p><strong>state_centers</strong> – The state centers, each represented by a complex number.</p></li>
 <li><p><strong>noise_estimate</strong> – The noise power (variance) of the IQ values.</p></li>
 <li><p><strong>p_min</strong> – The minimum normalised likelihood required to assign an IQ point to a
-state label. If the maximum normalised likelihood is below this threshold, the IQ
-point is assigned to the state <code class="docutils literal notranslate"><span class="pre">-1</span></code> (unmapped).</p></li>
+state label. If the maximum normalised likelihood is below this threshold, the
+runtime rejects the IQ point.</p></li>
+<li><p><strong>state_keys</strong> – The state label of each state center, in the same order.</p></li>
 </ul>
 </dd>
 <dt class="field-even">Parameters<span class="colon">:</span></dt>
 <dd class="field-even"><ul class="simple">
-<li><p><span class="target" id="qat.experimental.dialect.pulse.ir.attributes.MaximumLikelihoodPolicyAttr.params.state_centers"></span><strong>state_centers</strong><a class="paramlink headerlink reference internal" href="#qat.experimental.dialect.pulse.ir.attributes.MaximumLikelihoodPolicyAttr.params.state_centers">¶</a> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">Iterable</span></code>[<code class="xref py py-class docutils literal notranslate"><span class="pre">complex</span></code> | <a class="reference internal" href="#qat.experimental.dialect.pulse.ir.attributes.ComplexData" title="qat.experimental.dialect.pulse.ir.attributes.ComplexData"><code class="xref py py-class docutils literal notranslate"><span class="pre">ComplexData</span></code></a>]</span>) – A list of the different state centers which map respectively
-to their state labels, which are ordered from 0 to <code class="docutils literal notranslate"><span class="pre">len(state_centers)</span> <span class="pre">-</span> <span class="pre">1</span></code>.
-Each center is represented by a complex number.</p></li>
+<li><p><span class="target" id="qat.experimental.dialect.pulse.ir.attributes.MaximumLikelihoodPolicyAttr.params.state_centers"></span><strong>state_centers</strong><a class="paramlink headerlink reference internal" href="#qat.experimental.dialect.pulse.ir.attributes.MaximumLikelihoodPolicyAttr.params.state_centers">¶</a> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">Iterable</span></code>[<code class="xref py py-class docutils literal notranslate"><span class="pre">complex</span></code> | <a class="reference internal" href="#qat.experimental.dialect.pulse.ir.attributes.ComplexData" title="qat.experimental.dialect.pulse.ir.attributes.ComplexData"><code class="xref py py-class docutils literal notranslate"><span class="pre">ComplexData</span></code></a>]</span>) – The state centers, each represented by a complex number.</p></li>
 <li><p><span class="target" id="qat.experimental.dialect.pulse.ir.attributes.MaximumLikelihoodPolicyAttr.params.noise_estimate"></span><strong>noise_estimate</strong><a class="paramlink headerlink reference internal" href="#qat.experimental.dialect.pulse.ir.attributes.MaximumLikelihoodPolicyAttr.params.noise_estimate">¶</a> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">float</span></code></span>) – The noise power (variance) of the IQ values. Defaults to 1.0
 if not provided. Noise estimate is only important if <code class="docutils literal notranslate"><span class="pre">p_min</span></code> is set to a value
 greater than 0.0, as it is used to calculate the normalised likelihoods of the
 IQ points. If <code class="docutils literal notranslate"><span class="pre">p_min</span></code> is set to 0.0, the noise estimate is ignored.</p></li>
 <li><p><span class="target" id="qat.experimental.dialect.pulse.ir.attributes.MaximumLikelihoodPolicyAttr.params.p_min"></span><strong>p_min</strong><a class="paramlink headerlink reference internal" href="#qat.experimental.dialect.pulse.ir.attributes.MaximumLikelihoodPolicyAttr.params.p_min">¶</a> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">float</span></code></span>) – The minimum normalised likelihood required to assign an IQ point to a
 state label. If the maximum normalised likelihood is below this threshold, the
-IQ point is assigned to the state <code class="docutils literal notranslate"><span class="pre">-1</span></code> (unmapped).</p></li>
+runtime rejects the IQ point.</p></li>
+<li><p><span class="target" id="qat.experimental.dialect.pulse.ir.attributes.MaximumLikelihoodPolicyAttr.params.state_keys"></span><strong>state_keys</strong><a class="paramlink headerlink reference internal" href="#qat.experimental.dialect.pulse.ir.attributes.MaximumLikelihoodPolicyAttr.params.state_keys">¶</a> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">Iterable</span></code>[<code class="xref py py-class docutils literal notranslate"><span class="pre">int</span></code>] | <code class="xref py py-obj docutils literal notranslate"><span class="pre">None</span></code></span>) – The state label of each state center, in the same order.
+Defaults to <code class="docutils literal notranslate"><span class="pre">0,</span> <span class="pre">1,</span> <span class="pre">...,</span> <span class="pre">len(state_centers)</span> <span class="pre">-</span> <span class="pre">1</span></code>.</p></li>
 </ul>
 </dd>
 </dl>
@@ -1090,6 +1089,11 @@ IQ point is assigned to the state <code class="docutils literal notranslate"><sp
 <dl class="py attribute">
 <dt class="sig sig-object py" id="qat.experimental.dialect.pulse.ir.attributes.MaximumLikelihoodPolicyAttr.state_centers">
 <span class="sig-name descname"><span class="pre">state_centers</span></span><em class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><code class="xref py py-class docutils literal notranslate"><span class="pre">ArrayAttr</span></code><span class="pre">[</span><a class="reference internal" href="#qat.experimental.dialect.pulse.ir.attributes.ComplexData" title="qat.experimental.dialect.pulse.ir.attributes.ComplexData"><code class="xref py py-class docutils literal notranslate"><span class="pre">ComplexData</span></code></a><span class="pre">]</span></em><a class="headerlink" href="#qat.experimental.dialect.pulse.ir.attributes.MaximumLikelihoodPolicyAttr.state_centers" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="qat.experimental.dialect.pulse.ir.attributes.MaximumLikelihoodPolicyAttr.state_keys">
+<span class="sig-name descname"><span class="pre">state_keys</span></span><em class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><code class="xref py py-class docutils literal notranslate"><span class="pre">ArrayAttr</span></code><span class="pre">[</span><code class="xref py py-class docutils literal notranslate"><span class="pre">IntAttr</span></code><span class="pre">]</span></em><a class="headerlink" href="#qat.experimental.dialect.pulse.ir.attributes.MaximumLikelihoodPolicyAttr.state_keys" title="Link to this definition"></a></dt>
 <dd></dd></dl>
 
 <dl class="py property">

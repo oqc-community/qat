@@ -6,7 +6,7 @@
   <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>qat.experimental.dialect.pulse.ir.types module &mdash; qat-compiler 3.0.0.post480.dev20261215104233 documentation</title>
+  <title>qat.experimental.dialect.pulse.ir.types module &mdash; qat-compiler 3.0.0.post481.dev20261215112542 documentation</title>
       <link rel="stylesheet" type="text/css" href="_static/pygments.css?v=bb4b49ea" />
       <link rel="stylesheet" type="text/css" href="_static/css/theme.css?v=9edc463e" />
       <link rel="stylesheet" type="text/css" href="_static/graphviz.css?v=4ae1632d" />
@@ -879,8 +879,8 @@ readout to integer state identifiers. The bounds encode the valid range of state
 that can be produced by a discrimination policy. For example:</p>
 <ul class="simple">
 <li><p>A real-threshold discriminator produces states {0, 1}</p></li>
-<li><p>A maximum-likelihood discriminator produces states {-1, 0, …, n-1}, where -1
-represents an unmapped/ambiguous state</p></li>
+<li><p>A maximum-likelihood discriminator produces the state labels of its calibration,
+such as {0, 1} or {-1, 0, 1} where -1 is a calibrated error state</p></li>
 </ul>
 <p>The parametrized bounds enable compile-time verification that downstream operations
 (like state mapping) cover all possible state outcomes.</p>
