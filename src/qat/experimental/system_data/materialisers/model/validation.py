@@ -24,14 +24,18 @@ Validation rules
 * **Readout probabilities** -- probabilities within ``[0, 1]`` and normalised per prepared
   state.
 
-Warning-level rules flag missing coupling fidelities and inconsistent port sample times.
+Warning-level rules flag missing coupling fidelities, inconsistent port sample times, and
+native or composite gates with a variant that does not start and end with a qubit sync on
+all the gate's qubits.
 """
 
 from __future__ import annotations
 
 import math
+from collections.abc import Iterable, Iterator
 from typing import Any
 
+from qat.experimental.system_data.canonical.operation_ids import split_operation_id
 from qat.experimental.system_data.canonical.schema import (
     AcquireDefinitionData,
     CanonicalSystemData,
@@ -39,7 +43,10 @@ from qat.experimental.system_data.canonical.schema import (
     LinearMapToRealMethodData,
     MaxLikelihoodMethodData,
     ModeData,
+    OperationData,
+    OperationVariantData,
     QubitData,
+    QubitSyncOperationStepData,
     ReadoutProbabilityData,
     WaveformData,
 )
@@ -504,6 +511,62 @@ def _warn_sample_time_consistency(canonical: CanonicalSystemData) -> None:
         )
 
 
+def _missing_sync_qubits(
+    variant: OperationVariantData, position: int, gate_qubits: frozenset[str]
+) -> frozenset[str]:
+    """Return the gate's qubits that the step at ``position`` does not qubit-sync."""
+    steps = variant.operation_steps
+    step = steps[position] if steps else None
+    if not isinstance(step, QubitSyncOperationStepData):
+        return gate_qubits
+    return gate_qubits - step.qubit_ids
+
+
+def _gates_to_check(operations: Iterable[OperationData]) -> Iterator[OperationData]:
+    """Yield the native and composite gates in ``operations``, and those defined inline in
+    their variants, at any depth and whatever the kind of the operation holding them."""
+    for operation in operations:
+        if operation.kind in ("native", "composite"):
+            yield operation
+        for variant in operation.variants:
+            yield from _gates_to_check(
+                step for step in variant.operation_steps if isinstance(step, OperationData)
+            )
+
+
+def warn_unsynced_native_gates(model: CanonicalSystemData) -> None:
+    """Warn when a native or composite gate does not sync its qubits first and last.
+
+    A gate's qubits are its owner and the qubits its id lists, such as ``q1`` in
+    ``ecr_q1``. Gate lowering assumes every frame of them is aligned before and after the
+    gate. A composite gate is played as one schedule too, so it is checked as well. A gate
+    defined inline in another operation's variant is checked as if its qubit owned it.
+    :func:`validate` runs this check; materialisers that do not run :func:`validate` run it
+    on its own.
+
+    :param model: The canonical system data to check.
+    """
+    qubit_ids = frozenset(qubit.id for qubit in model.qubits)
+    for qubit in model.qubits:
+        for operation in _gates_to_check(qubit.operations):
+            other_qubits = split_operation_id(operation.id, qubit_ids).qubit_ids
+            gate_qubits = frozenset({qubit.id, *other_qubits})
+            for index, variant in enumerate(operation.variants):
+                for side, position in (("start", 0), ("end", -1)):
+                    missing = _missing_sync_qubits(variant, position, gate_qubits)
+                    if missing:
+                        logger.warning(
+                            "%s gate '%s' on qubit %s: variant %d does not %s with a "
+                            "qubit sync on qubits %s.",
+                            operation.kind.capitalize(),
+                            operation.id,
+                            qubit.id,
+                            index,
+                            side,
+                            sorted(missing),
+                        )
+
+
 def validate(model: CanonicalSystemData) -> None:
     """Validate a canonical system data model.
 
@@ -538,3 +601,4 @@ def validate(model: CanonicalSystemData) -> None:
     # incompleteness or unintended heterogeneity, but do not block usage.
     _warn_missing_coupling_fidelity(model)
     _warn_sample_time_consistency(model)
+    warn_unsynced_native_gates(model)

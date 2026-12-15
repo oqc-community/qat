@@ -4,7 +4,13 @@
 
 import pytest
 
-from qat.experimental.system_data.canonical.schema import CanonicalSystemData
+from qat.experimental.system_data.canonical.schema import (
+    CanonicalSystemData,
+    OperationData,
+    OperationReferenceStepData,
+    OperationVariantData,
+    QubitSyncOperationStepData,
+)
 from qat.experimental.system_data.materialisers.boundary import materialise
 from qat.experimental.system_data.materialisers.builder import (
     CanonicalSystemDataBuilder,
@@ -150,3 +156,65 @@ def test_default_plugin_resolve_wrong_hash_returns_none():
         }
     }
     assert plugin.resolve_type_and_version(payload) is None
+
+
+def test_qubit_sync_survives_payload_round_trip():
+    """A qubit sync step is unchanged by a save and load of the canonical payload."""
+    sync = QubitSyncOperationStepData(qubit_ids=frozenset({"q0", "q1"}))
+    operation = OperationData(
+        id="ecr_q1",
+        kind="native",
+        variants=(OperationVariantData(operation_steps=(sync, sync)),),
+    )
+    builder = (
+        CanonicalSystemDataBuilder()
+        .with_calibration_id("qubit-sync-round-trip")
+        .with_oscillator("osc0", 5_000_000_000)
+        .with_port("p0", 1000)
+        .with_channel("ch0", "p0", 5_000_000_000)
+        .with_qubit("q0", 0, operations=(operation,))
+        .with_qubit("q1", 1)
+    )
+    result = materialise_model(source_payload=builder.build_payload())
+    assert result.qubits[0].operations[0] == operation
+
+
+def test_materialise_warns_when_a_target_with_an_underscore_is_not_synced(caplog):
+    """``ecr_q_target`` acts on ``q_target``, so syncing only its owner is reported."""
+    owner_sync = QubitSyncOperationStepData(qubit_ids=frozenset({"q0"}))
+    operation = OperationData(
+        id="ecr_q_target",
+        kind="native",
+        variants=(
+            OperationVariantData(
+                operation_steps=(
+                    owner_sync,
+                    OperationReferenceStepData(operation_id="zx_q_target"),
+                    owner_sync,
+                )
+            ),
+        ),
+    )
+    builder = (
+        CanonicalSystemDataBuilder()
+        .with_calibration_id("underscore-target")
+        .with_oscillator("osc0", 5_000_000_000)
+        .with_port("p0", 1000)
+        .with_channel("ch0", "p0", 5_000_000_000)
+        .with_qubit("q0", 0, operations=(operation,))
+        .with_qubit("q_target", 1)
+    )
+    payload = builder.build_payload()
+    caplog.clear()
+    with caplog.at_level("WARNING"):
+        materialise_model(source_payload=payload)
+    messages = [
+        record.getMessage()
+        for record in caplog.records
+        if record.name == "purr" and "qubit sync" in record.getMessage()
+    ]
+    assert messages == [
+        f"Native gate 'ecr_q_target' on qubit q0: variant 0 does not {side} with a "
+        "qubit sync on qubits ['q_target']."
+        for side in ("start", "end")
+    ]

@@ -16,11 +16,15 @@ from qat.experimental.system_data.canonical.schema import (
     MaxLikelihoodDiscriminateParams,
     MaxLikelihoodMethodData,
     ModeData,
+    OperationData,
+    OperationReferenceStepData,
+    OperationVariantData,
     OscillatorData,
     PortData,
     ProbabilityEntry,
     QubitCouplingData,
     QubitData,
+    QubitSyncOperationStepData,
     ReadoutProbabilityData,
     TwoQubitGateFidelityData,
     WaveformData,
@@ -32,6 +36,9 @@ from qat.experimental.system_data.materialisers.errors import (
 from qat.experimental.system_data.materialisers.model.validation import (
     _is_finite_number,
     validate,
+)
+from qat.experimental.system_data.materialisers.operations.defaults import (
+    make_default_operations,
 )
 
 
@@ -859,3 +866,145 @@ def test_validation_error_carries_details():
         validate(model)
     assert "value" in exc_info.value.details
     assert exc_info.value.details["value"] == -1
+
+
+# ── Native gate qubit syncs ───────────────────────────────────────────────────
+
+_OWNER_SYNC = QubitSyncOperationStepData(qubit_ids=frozenset({"q0"}))
+_PLAY = OperationReferenceStepData(operation_id="X_pi")
+
+
+def _with_q0_operation(
+    *steps, kind: str = "native", op_id: str = "X"
+) -> CanonicalSystemData:
+    """Minimal model with qubits q0 and q1, where q0 owns one operation of ``steps``."""
+    operation = OperationData(
+        id=op_id, kind=kind, variants=(OperationVariantData(operation_steps=steps),)
+    )
+    return replace(
+        _minimal(),
+        qubits=(
+            QubitData(id="q0", index=0, operations=(operation,)),
+            QubitData(id="q1", index=1),
+        ),
+    )
+
+
+def _sync_warnings(caplog) -> list[str]:
+    return [
+        record.getMessage()
+        for record in caplog.records
+        if record.name == "purr"
+        and record.levelname == "WARNING"
+        and "qubit sync" in record.getMessage()
+    ]
+
+
+@pytest.mark.parametrize("has_x_pi", [True, False])
+def test_default_operations_pass_the_native_sync_check(caplog, has_x_pi):
+    model = replace(
+        _minimal(),
+        qubits=(
+            QubitData(
+                id="q0",
+                index=0,
+                operations=make_default_operations(
+                    "q0", coupled_qubit_ids=("q1",), has_x_pi=has_x_pi
+                ),
+            ),
+            QubitData(
+                id="q1",
+                index=1,
+                operations=make_default_operations(
+                    "q1", control_qubit_ids=("q0",), has_x_pi=has_x_pi
+                ),
+            ),
+        ),
+    )
+    with caplog.at_level("WARNING"):
+        validate(model)
+    assert _sync_warnings(caplog) == []
+
+
+@pytest.mark.parametrize("kind", ["native", "composite"])
+@pytest.mark.parametrize(
+    ("steps", "side"),
+    [((_PLAY, _OWNER_SYNC), "start"), ((_OWNER_SYNC, _PLAY), "end")],
+)
+def test_gate_without_a_qubit_sync_is_flagged(caplog, steps, side, kind):
+    """The warning names the operation, its qubit and the side missing the sync.
+
+    A composite gate is played as one schedule, as a native gate is, so it is checked too.
+    """
+    with caplog.at_level("WARNING"):
+        validate(_with_q0_operation(*steps, kind=kind))
+    assert _sync_warnings(caplog) == [
+        f"{kind.capitalize()} gate 'X' on qubit q0: variant 0 does not {side} with a "
+        "qubit sync on qubits ['q0']."
+    ]
+
+
+def test_native_sync_missing_a_gate_qubit_is_flagged(caplog):
+    """``ecr_q1`` acts on q1 too, so a sync on its owner alone is not enough."""
+    with caplog.at_level("WARNING"):
+        validate(_with_q0_operation(_OWNER_SYNC, _PLAY, _OWNER_SYNC, op_id="ecr_q1"))
+    messages = _sync_warnings(caplog)
+    assert len(messages) == 2
+    assert all("'ecr_q1' on qubit q0" in m and "['q1']" in m for m in messages)
+
+
+def test_native_sync_on_all_gate_qubits_passes(caplog):
+    sync = QubitSyncOperationStepData(qubit_ids=frozenset({"q0", "q1"}))
+    with caplog.at_level("WARNING"):
+        validate(_with_q0_operation(sync, _PLAY, sync, op_id="ecr_q1"))
+    assert _sync_warnings(caplog) == []
+
+
+def test_empty_native_variant_is_flagged(caplog):
+    with caplog.at_level("WARNING"):
+        validate(_with_q0_operation(op_id="id"))
+    assert len(_sync_warnings(caplog)) == 2
+
+
+def test_native_gate_with_one_sync_as_its_only_step_passes(caplog):
+    """A single qubit sync both starts and ends the variant."""
+    with caplog.at_level("WARNING"):
+        validate(_with_q0_operation(_OWNER_SYNC, op_id="id"))
+    assert _sync_warnings(caplog) == []
+
+
+@pytest.mark.parametrize("kind", ["gate", "primitive"])
+def test_non_native_operation_without_sync_is_not_flagged(caplog, kind):
+    with caplog.at_level("WARNING"):
+        validate(_with_q0_operation(_PLAY, kind=kind))
+    assert _sync_warnings(caplog) == []
+
+
+@pytest.mark.parametrize("depth", [1, 2])
+def test_unsynced_native_gate_defined_inline_is_flagged(caplog, depth):
+    """A native gate inside another operation's variant is checked, whatever holds it."""
+    operation = OperationData(
+        id="SX", kind="native", variants=(OperationVariantData(operation_steps=(_PLAY,)),)
+    )
+    for _ in range(depth - 1):
+        operation = OperationData(
+            id="wrapper", variants=(OperationVariantData(operation_steps=(operation,)),)
+        )
+    with caplog.at_level("WARNING"):
+        validate(_with_q0_operation(operation, kind="gate", op_id="H"))
+    assert _sync_warnings(caplog) == [
+        f"Native gate 'SX' on qubit q0: variant 0 does not {side} with a qubit sync on "
+        "qubits ['q0']."
+        for side in ("start", "end")
+    ]
+
+
+def test_synced_native_gate_defined_inline_passes(caplog):
+    operation = OperationData(
+        id="SX",
+        kind="native",
+        variants=(OperationVariantData(operation_steps=(_OWNER_SYNC, _PLAY, _OWNER_SYNC)),),
+    )
+    with caplog.at_level("WARNING"):
+        validate(_with_q0_operation(operation, kind="gate", op_id="H"))
+    assert _sync_warnings(caplog) == []

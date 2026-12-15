@@ -2,6 +2,7 @@
 # Copyright (c) 2026 Oxford Quantum Circuits Ltd
 
 import json
+from functools import partial
 
 import numpy as np
 import pytest
@@ -23,6 +24,7 @@ from qat.experimental.system_data.canonical.schema import (
     PhaseSetOperationStepData,
     PhaseShiftOperationStepData,
     PulseOperationStepData,
+    QubitSyncOperationStepData,
     ResetData,
     SyncOperationStepData,
 )
@@ -64,6 +66,19 @@ from qat.experimental.system_data.materialisers.operations.defaults import (
     make_zx_pi_4_tones_operation,
 )
 from qat.model.loaders.purr import EchoModelLoader
+
+
+def _gate_body(variant: OperationVariantData, *qubit_ids: str) -> tuple:
+    """Check a native variant starts and ends with a qubit sync, and return its middle.
+
+    The syncs must be on ``qubit_ids``, by default just ``q0``.
+    """
+    sync = QubitSyncOperationStepData(qubit_ids=frozenset(qubit_ids or ("q0",)))
+    first, *body, last = variant.operation_steps
+    assert first == sync
+    assert last == sync
+    return tuple(body)
+
 
 # ── Expected operation-set constants ─────────────────────────────────────────
 
@@ -118,19 +133,19 @@ def _target_ids(control: str) -> frozenset[str]:
         (make_x_pi_2_operation, "X_pi_2", "primitive", "private"),
         (make_x_pi_operation, "X_pi", "primitive", "private"),
         (make_z_gate, "Z", "gate", "public"),
-        (make_x_gate, "X", "native", "public"),
+        (partial(make_x_gate, "q0"), "X", "native", "public"),
         (make_y_gate, "Y", "gate", "public"),
         (make_u_gate, "U", "gate", "public"),
         (make_had_operation, "H", "gate", "public"),
-        (make_sx_operation, "SX", "native", "public"),
+        (partial(make_sx_operation, "q0"), "SX", "native", "public"),
         (make_sxdg_operation, "SXdg", "gate", "public"),
         (make_s_operation, "S", "gate", "public"),
         (make_sdg_operation, "Sdg", "gate", "public"),
         (make_t_operation, "T", "gate", "public"),
         (make_tdg_operation, "Tdg", "gate", "public"),
-        (make_measure_operation, "measure", "native", "public"),
-        (make_initiate_operation, "initiate", "native", "public"),
-        (make_reset_operation, "reset", "native", "public"),
+        (partial(make_measure_operation, "q0"), "measure", "native", "public"),
+        (partial(make_initiate_operation, "q0"), "initiate", "native", "public"),
+        (partial(make_reset_operation, "q0"), "reset", "native", "public"),
         (
             lambda: make_passive_reset_operation(duration_ps=1_000_000_000),
             "passive_reset",
@@ -158,14 +173,14 @@ def test_operation_basic_properties(
         make_z_gate,
         make_u_gate,
         make_had_operation,
-        make_sx_operation,
+        partial(make_sx_operation, "q0"),
         make_sxdg_operation,
         make_s_operation,
         make_sdg_operation,
         make_t_operation,
         make_tdg_operation,
-        make_measure_operation,
-        make_initiate_operation,
+        partial(make_measure_operation, "q0"),
+        partial(make_initiate_operation, "q0"),
         lambda: make_passive_reset_operation(duration_ps=1_000_000_000),
         make_ddrop_reset_operation,
     ],
@@ -193,14 +208,14 @@ def test_resolve_reset_methods_falls_back_to_first_type_when_no_passive_or_defau
     "make_fn",
     [
         make_had_operation,
-        make_sx_operation,
+        partial(make_sx_operation, "q0"),
         make_sxdg_operation,
         make_s_operation,
         make_sdg_operation,
         make_t_operation,
         make_tdg_operation,
-        make_measure_operation,
-        make_initiate_operation,
+        partial(make_measure_operation, "q0"),
+        partial(make_initiate_operation, "q0"),
     ],
 )
 def test_derived_operations_have_no_parameters(make_fn):
@@ -309,20 +324,20 @@ class TestXPiOperation:
 class TestRzGate:
     @pytest.fixture(scope="class")
     def op(self):
-        return make_rz_gate()
+        return make_rz_gate("q0")
 
     @pytest.fixture(scope="class")
     def op_one_control(self):
-        return make_rz_gate(control_qubit_ids=("q1",))
+        return make_rz_gate("q0", control_qubit_ids=("q1",))
 
     @pytest.fixture(scope="class")
     def op_two_controls(self):
-        return make_rz_gate(control_qubit_ids=("q1", "q2"))
+        return make_rz_gate("q0", control_qubit_ids=("q1", "q2"))
 
     def test_fires_drive_mode_as_phase_shift(self, op):
         """Verify that the bare rz gate emits a single drive-mode
         PhaseShiftOperationStepData."""
-        (step,) = op.variants[0].operation_steps
+        (step,) = _gate_body(op.variants[0])
         assert isinstance(step, PhaseShiftOperationStepData)
         assert step.mode_ref == OperationModeReferenceData(mode_id="drive")
 
@@ -338,7 +353,7 @@ class TestRzGate:
     def test_control_adds_its_cr_and_crc_shifts(self, op_one_control):
         """Verify that a control qubit adds phase shifts on the CR and CRC modes it drives
         this qubit through, both owned by this qubit."""
-        modes = [step.mode_ref for step in op_one_control.variants[0].operation_steps]
+        modes = [step.mode_ref for step in _gate_body(op_one_control.variants[0])]
         assert modes == [
             OperationModeReferenceData(mode_id="drive"),
             OperationModeReferenceData(mode_id="q1.cross_resonance"),
@@ -346,12 +361,12 @@ class TestRzGate:
         ]
 
     def test_two_controls_step_count(self, op_two_controls):
-        """Verify that rz with two controls emits 5 steps: drive + 2×(CR + CRC)."""
-        assert len(op_two_controls.variants[0].operation_steps) == 5
+        """Verify that rz with two controls emits 5 shifts: drive + 2×(CR + CRC)."""
+        assert len(_gate_body(op_two_controls.variants[0])) == 5
 
     def test_all_steps_are_local_phase_shifts(self, op_two_controls):
         """Verify that every step is a phase shift on a mode of the owning qubit."""
-        for step in op_two_controls.variants[0].operation_steps:
+        for step in _gate_body(op_two_controls.variants[0]):
             assert isinstance(step, PhaseShiftOperationStepData)
             assert step.mode_ref.qubit_id is None
 
@@ -362,13 +377,13 @@ class TestRzGate:
 class TestXGate:
     def test_plays_one_x_pi(self):
         """X is native: one X_pi where the qubit plays it."""
-        (variant,) = make_x_gate().variants
+        (variant,) = make_x_gate("q0").variants
         assert variant.when is None
-        assert [s.operation_id for s in variant.operation_steps] == ["X_pi"]
+        assert [s.operation_id for s in _gate_body(variant)] == ["X_pi"]
 
     def test_without_x_pi_is_a_gate_calling_sx_twice(self):
         """Without a calibrated X_pi, X is a gate: it calls SX twice, not the pulses."""
-        op = make_x_gate(has_x_pi=False)
+        op = make_x_gate("q0", has_x_pi=False)
         assert op.kind == "gate"
         (variant,) = op.variants
         assert variant.when is None
@@ -378,7 +393,7 @@ class TestXGate:
 class TestSxGate:
     def test_plays_one_x_pi_2(self):
         """SX is native: one X_pi_2."""
-        (step,) = make_sx_operation().variants[0].operation_steps
+        (step,) = _gate_body(make_sx_operation("q0").variants[0])
         assert isinstance(step, OperationReferenceStepData)
         assert (step.operation_id, step.arguments) == ("X_pi_2", ())
 
@@ -573,12 +588,12 @@ class TestHadamardGate:
 class TestMeasureOperation:
     @pytest.fixture(scope="class")
     def op(self):
-        return make_measure_operation()
+        return make_measure_operation("q0")
 
     def test_fires_pulse_then_acquire(self, op):
         """Verify that measure emits a pulse on the measure mode followed by an acquire
         step."""
-        pulse, acquire = op.variants[0].operation_steps
+        pulse, acquire = _gate_body(op.variants[0])
         assert isinstance(pulse, PulseOperationStepData)
         assert pulse.mode_id == "readout_measure"
         assert pulse.waveform_definition == "measure"
@@ -590,14 +605,14 @@ class TestMeasureOperation:
 class TestInitiateOperation:
     @pytest.fixture(scope="class")
     def op(self):
-        return make_initiate_operation()
+        return make_initiate_operation("q0")
 
     def test_is_no_op(self, op):
-        """Verify that initiate is a native gate with one unconditional variant containing
-        no steps."""
+        """Verify that initiate is a native gate with one unconditional variant that only
+        syncs the qubit."""
         assert op.kind == "native"
         assert len(op.variants) == 1
-        assert op.variants[0].operation_steps == ()
+        assert _gate_body(op.variants[0]) == ()
 
 
 class TestResetOperation:
@@ -615,7 +630,7 @@ class TestResetOperation:
 
     @pytest.fixture(scope="class")
     def reset_op(self):
-        return make_reset_operation()
+        return make_reset_operation("q0")
 
     def test_passive_reset_uses_drive_delay(self, passive_op):
         """Verify passive reset is represented as a delay on drive mode."""
@@ -655,7 +670,7 @@ class TestResetOperation:
     def test_reset_defaults_to_passive_when_no_metadata(self, reset_op):
         """Verify reset defaults to passive reset when no reset metadata is supplied."""
         assert len(reset_op.variants) == 1
-        (step,) = reset_op.variants[0].operation_steps
+        (step,) = _gate_body(reset_op.variants[0])
         assert isinstance(step, OperationReferenceStepData)
         assert step.operation_id == "passive_reset"
         assert reset_op.parameters == ()
@@ -676,13 +691,14 @@ class TestResetOperation:
         )
 
         op = make_reset_operation(
+            "q0",
             reset_methods=reset_methods,
             default_reset_method="ddrop",
         )
 
         assert op.parameters == ()
         assert len(op.variants) == 1
-        (step,) = op.variants[0].operation_steps
+        (step,) = _gate_body(op.variants[0])
         assert isinstance(step, OperationReferenceStepData)
         assert step.operation_id == "ddrop_custom"
 
@@ -697,12 +713,13 @@ class TestResetOperation:
         )
 
         op = make_reset_operation(
+            "q0",
             reset_methods=reset_methods,
             default_reset_method="passive",
         )
 
         assert op.parameters == ()
-        (step,) = op.variants[0].operation_steps
+        (step,) = _gate_body(op.variants[0])
         assert isinstance(step, OperationReferenceStepData)
         assert step.operation_id == "passive_custom"
 
@@ -792,7 +809,7 @@ class TestZxTonesOperation:
 class TestEcrOperation:
     @pytest.fixture(scope="class")
     def op(self):
-        return make_ecr_operation(target_qubit_id="q1")
+        return make_ecr_operation(target_qubit_id="q1", own_qubit_id="q0")
 
     def test_plays_x_pi_between_the_zx_calls(self, op):
         """ECR is native: ZX(π/4), one X_pi where the control plays it, then ZX(−π/4)."""
@@ -800,7 +817,7 @@ class TestEcrOperation:
         assert op.interface == "private"
         (variant,) = op.variants
         assert variant.when is None
-        zx_fwd, x, zx_rev = variant.operation_steps
+        zx_fwd, x, zx_rev = _gate_body(variant, "q0", "q1")
         assert (
             isinstance(zx_fwd, OperationReferenceStepData)
             and zx_fwd.operation_id == "zx_q1"
@@ -814,9 +831,11 @@ class TestEcrOperation:
         assert dict(zx_rev.arguments)["theta"].op == "neg"  # −π/4
 
     def test_without_x_pi_plays_two_x_pi_2(self):
-        (variant,) = make_ecr_operation(target_qubit_id="q1", has_x_pi=False).variants
+        (variant,) = make_ecr_operation(
+            target_qubit_id="q1", own_qubit_id="q0", has_x_pi=False
+        ).variants
         assert variant.when is None
-        assert [s.operation_id for s in variant.operation_steps] == [
+        assert [s.operation_id for s in _gate_body(variant, "q0", "q1")] == [
             *("zx_q1", "X_pi_2", "X_pi_2", "zx_q1")
         ]
 
@@ -901,16 +920,16 @@ class TestDefaultOperationBuilder:
         """Verify that make_rz_gate() shifts the CR and CRC modes of each control."""
         builder = DefaultOperationBuilder(qubit_id="q0", control_qubit_ids=("q1",))
         op = builder.make_rz_gate()
-        assert len(op.variants[0].operation_steps) == 3  # drive + CR + CRC
+        assert len(_gate_body(op.variants[0])) == 3  # drive + CR + CRC
 
     def test_make_x_propagates_has_x_pi_false(self, builder_no_x_pi):
         """The builder passes has_x_pi=False to make_x_gate: SX twice."""
-        assert builder_no_x_pi.make_x_gate() == make_x_gate(has_x_pi=False)
+        assert builder_no_x_pi.make_x_gate() == make_x_gate("q0", has_x_pi=False)
 
     def test_make_ecr_propagates_has_x_pi_false(self, builder_no_x_pi):
         """The builder passes has_x_pi=False to make_ecr_operation."""
         assert builder_no_x_pi.make_ecr_operation("q1") == make_ecr_operation(
-            "q1", has_x_pi=False
+            "q1", "q0", has_x_pi=False
         )
 
     def test_constructor_requires_qubit_id(self):
@@ -998,7 +1017,7 @@ class TestDefaultOperationBuilder:
             default_reset_method="ddrop",
         )
         reset_op = builder.make_reset_operation()
-        (step,) = reset_op.variants[0].operation_steps
+        (step,) = _gate_body(reset_op.variants[0])
         assert isinstance(step, OperationReferenceStepData)
         assert step.operation_id == "ddrop_custom"
 
@@ -1058,7 +1077,7 @@ class TestDefaultOperations:
         """Verify that rz on a target shifts its drive and the CR and CRC modes of its
         control, all owned by the target."""
         z_gate = next(op for op in ops_as_target if op.id == "rz")
-        mode_refs = [s.mode_ref for s in z_gate.variants[0].operation_steps]
+        mode_refs = [s.mode_ref for s in _gate_body(z_gate.variants[0], "q1")]
         assert mode_refs == [
             OperationModeReferenceData(mode_id="drive"),
             OperationModeReferenceData(mode_id="q0.cross_resonance"),
@@ -1221,6 +1240,35 @@ def test_default_operation_bodies_follow_their_kind():
             }
             allowed = {"gate": {"gate", "native"}}.get(operation.kind, {"primitive"})
             assert called <= allowed, (qubit, operation.id)
+
+
+@pytest.mark.parametrize("has_x_pi", [True, False])
+def test_native_variants_start_and_end_with_a_qubit_sync(has_x_pi):
+    """Every variant of every native gate syncs all its qubits first and last: the owner,
+    and the target for ``ecr_<t>``. Without a calibrated X(π), X is a gate, not native."""
+    operations = make_default_operations(
+        "q0", coupled_qubit_ids=("q1",), control_qubit_ids=("q2",), has_x_pi=has_x_pi
+    )
+    natives = [op for op in operations if op.kind == "native"]
+    assert {op.id for op in natives} == (_NATIVE_IDS if has_x_pi else _NATIVE_IDS - {"X"})
+    for op in natives:
+        gate_qubits = ("q0", "q1") if op.id == "ecr_q1" else ("q0",)
+        for variant in op.variants:
+            _gate_body(variant, *gate_qubits)
+
+
+def test_only_native_gates_have_qubit_syncs():
+    operations = make_default_operations(
+        "q0", coupled_qubit_ids=("q1",), control_qubit_ids=("q2",)
+    )
+    for op in operations:
+        if op.kind == "native":
+            continue
+        for variant in op.variants:
+            assert not any(
+                isinstance(step, QubitSyncOperationStepData)
+                for step in variant.operation_steps
+            ), op.id
 
 
 def test_only_zx_has_an_error_variant():

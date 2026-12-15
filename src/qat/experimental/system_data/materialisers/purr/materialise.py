@@ -41,6 +41,9 @@ from qat.experimental.system_data.materialisers.errors import (
     SourceValidationError,
     UnsupportedSourceVersionError,
 )
+from qat.experimental.system_data.materialisers.model.validation import (
+    warn_unsynced_native_gates,
+)
 from qat.experimental.system_data.materialisers.operations.defaults import (
     DefaultOperationBuilder,
 )
@@ -552,7 +555,10 @@ class PurrMaterialiserV010:
 
         Orchestrates all pipeline stages. Boundary validation is non-bypassable;
         subclass customisation is via :meth:`prepare_ingress`, :meth:`build_qubits`,
-        :meth:`build_channels`, :meth:`build_couplings`, and :meth:`assemble`.
+        :meth:`build_channels`, :meth:`build_couplings`, and :meth:`assemble`. The
+        assembled data is checked with
+        :func:`~qat.experimental.system_data.materialisers.model.validation.warn_unsynced_native_gates`,
+        so a native gate that does not sync its qubits first and last is logged.
 
         :param adapted_payload: Pre-adapted (boundary-normalised) PuRR payload.
             Callers are responsible for running the source-specific adapter before
@@ -605,4 +611,6 @@ class PurrMaterialiserV010:
                 cause=exc,
             ) from exc
 
-        return self.assemble(dto=enriched_dto, source_version=source_version)
+        model = self.assemble(dto=enriched_dto, source_version=source_version)
+        warn_unsynced_native_gates(model)
+        return model

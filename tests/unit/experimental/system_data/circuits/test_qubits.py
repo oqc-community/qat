@@ -22,6 +22,7 @@ from qat.experimental.system_data.canonical.schema import (
     PulseOperationStepData,
     QubitCouplingData,
     QubitData as CanonicalQubitData,
+    QubitSyncOperationStepData,
     ReadoutProbabilityData,
     SyncOperationStepData,
     TwoQubitGateFidelityData,
@@ -347,6 +348,107 @@ def test_pulse_duration_sync_contributes_zero():
     )
     qubit = CanonicalQubitData(id="q0", index=0, operations=(op,))
     assert _pulse_duration_for_operation(op, qubit, {"q0": qubit}) == 0
+
+
+def test_pulse_duration_qubit_sync_aligns_every_mode_of_the_qubit():
+    """A qubit sync on the owner holds the readout pulse until drive is done."""
+    op = OperationData(
+        id="serial",
+        interface="public",
+        variants=(
+            OperationVariantData(
+                operation_steps=(
+                    PulseOperationStepData(mode_id="drive", waveform_definition="a"),
+                    QubitSyncOperationStepData(qubit_ids=frozenset({"q0"})),
+                    PulseOperationStepData(mode_id="readout", waveform_definition="b"),
+                ),
+            ),
+        ),
+    )
+    qubit = _drive_and_readout_qubit(operations=(op,))
+    assert _pulse_duration_for_operation(op, qubit, {"q0": qubit}) == 160
+
+
+def _drive_and_readout_qubit(operations: tuple) -> CanonicalQubitData:
+    """Qubit ``q0`` with a 100 ps ``a`` pulse on drive and a 60 ps ``b`` on readout."""
+    return CanonicalQubitData(
+        id="q0",
+        index=0,
+        modes=(
+            ModeData(
+                id="drive",
+                channel_id="ch0",
+                waveform_definitions=(WaveformData(id="a", width=100),),
+            ),
+            ModeData(
+                id="readout",
+                channel_id="ch1",
+                waveform_definitions=(WaveformData(id="b", width=60),),
+            ),
+        ),
+        operations=operations,
+    )
+
+
+_SYNC_Q0 = OperationData(
+    id="sync_q0",
+    interface="public",
+    variants=(
+        OperationVariantData(
+            operation_steps=(QubitSyncOperationStepData(qubit_ids=frozenset({"q0"})),)
+        ),
+    ),
+)
+
+
+@pytest.mark.parametrize(
+    "call",
+    [OperationReferenceStepData(operation_id="sync_q0"), _SYNC_Q0],
+    ids=["reference", "inline"],
+)
+def test_pulse_duration_qubit_sync_in_a_called_operation_aligns_the_caller(call):
+    """A qubit sync inside a called operation holds the readout pulse until the drive pulse
+    played before the call is done."""
+    op = _make_op(
+        "serial",
+        PulseOperationStepData(mode_id="drive", waveform_definition="a"),
+        call,
+        PulseOperationStepData(mode_id="readout", waveform_definition="b"),
+    )
+    qubit = _drive_and_readout_qubit(operations=(op, _SYNC_Q0))
+    assert _pulse_duration_for_operation(op, qubit, {"q0": qubit}) == 160
+
+
+def _qubit_sync_after_partner_pulse(*synced: str) -> int | None:
+    """Duration of: q1 plays 200, a qubit sync on ``synced``, then q0 plays 100."""
+    q1_op = _make_pulse_op("prim", "drive", "a", interface="private")
+    q1 = _make_qubit_with_mode(
+        "drive", "a", 200, qubit_id="q1", index=1, operations=(q1_op,)
+    )
+    op = _make_op(
+        "cross",
+        OperationReferenceStepData(operation_id="prim", qubit_id="q1"),
+        QubitSyncOperationStepData(qubit_ids=frozenset(synced)),
+        PulseOperationStepData(mode_id="drive", waveform_definition="b"),
+    )
+    q0 = _make_qubit_with_mode("drive", "b", 100, operations=(op,))
+    return _pulse_duration_for_operation(op, q0, {"q0": q0, "q1": q1})
+
+
+def test_pulse_duration_qubit_sync_aligns_the_qubits_it_names():
+    """Syncing the owner and q1 makes q0's pulse wait for q1's."""
+    assert _qubit_sync_after_partner_pulse("q0", "q1") == 300
+
+
+def test_pulse_duration_qubit_sync_on_unknown_qubit_returns_none():
+    op = _make_op("x", QubitSyncOperationStepData(qubit_ids=frozenset({"q0", "q9"})))
+    qubit = CanonicalQubitData(id="q0", index=0, operations=(op,))
+    assert _pulse_duration_for_operation(op, qubit, {"q0": qubit}) is None
+
+
+def test_pulse_duration_qubit_sync_leaves_other_qubits_alone():
+    """Syncing only the owner leaves q1's pulse in parallel with q0's."""
+    assert _qubit_sync_after_partner_pulse("q0") == 200
 
 
 def test_pulse_duration_error_step_returns_none():

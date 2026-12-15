@@ -349,7 +349,7 @@ def test_build_qubits_propagates_reset_methods_into_operations():
     assert "ddrop_reset" in op_ids
 
     reset_op = next(op for op in qubits[0].operations if op.id == "reset")
-    (step,) = reset_op.variants[0].operation_steps
+    _, step, _ = reset_op.variants[0].operation_steps
     assert isinstance(step, OperationReferenceStepData)
     assert step.operation_id == "ddrop_reset"
 

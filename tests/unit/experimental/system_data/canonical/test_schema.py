@@ -35,6 +35,7 @@ from qat.experimental.system_data.canonical.schema import (
     PulseOperationStepData,
     QubitCouplingData,
     QubitData,
+    QubitSyncOperationStepData,
     ReadoutProbabilityData,
     ResetData,
     SyncOperationStepData,
@@ -76,6 +77,10 @@ SCHEMA_CASES = [
     (
         SyncOperationStepData,
         {"mode_refs": frozenset({OperationModeReferenceData(mode_id="mode0")})},
+    ),
+    (
+        QubitSyncOperationStepData,
+        {"qubit_ids": frozenset({"q0", "q1"})},
     ),
     (
         PhaseSetOperationStepData,
@@ -230,6 +235,7 @@ def test_canonical_system_data_accepts_nested_records():
                     SyncOperationStepData(
                         mode_refs=frozenset({OperationModeReferenceData(mode_id="mode0")})
                     ),
+                    QubitSyncOperationStepData(qubit_ids=frozenset({"q0"})),
                 ),
             ),
         ),

@@ -5,6 +5,11 @@ from types import SimpleNamespace
 
 import pytest
 
+from qat.experimental.system_data.canonical.schema import (
+    OperationData,
+    OperationReferenceStepData,
+    OperationVariantData,
+)
 from qat.experimental.system_data.materialisers.errors import (
     SourceConsistencyError,
     SourceValidationError,
@@ -524,7 +529,7 @@ def test_materialise_default_args_and_supported_reset_branch_permutations(monkey
         captured["physical_channels"] = dto.physical_channels
         captured["operation_builder_type"] = self._operation_builder_type
         captured["extra_operations"] = self._extra_operations
-        return object()
+        return SimpleNamespace(qubits=())
 
     monkeypatch.setattr(
         purr_materialise.PurrMaterialiserV010, "assemble", _capture_top_level
@@ -582,3 +587,56 @@ def test_materialiser_subclass_builder_hooks_are_used(monkeypatch):
 
     assert result is not None
     assert calls == ["channels", "qubits", "operation_builder", "couplings"]
+
+
+def _materialise_one_qubit(monkeypatch, **materialiser_kwargs):
+    """Materialise the base payload's one qubit, with no couplings."""
+    valid_adapted = _base_payload() | {
+        "physical_channels": {
+            "p_q0": {"id": "p_q0", "sample_time": 1e-9, "acquire_allowed": False},
+            "p_r0": {"id": "p_r0", "sample_time": 1e-9, "acquire_allowed": True},
+        },
+        "basebands": {"bb0": {"frequency": 5e9}},
+        "qubit_direction_couplings": [],
+    }
+    monkeypatch.setattr(purr_materialise, "validate_purr_ingress_graph", lambda _dto: None)
+    return purr_materialise.PurrMaterialiserV010(**materialiser_kwargs).materialise(
+        adapted_payload=valid_adapted, source_version="0.1.0"
+    )
+
+
+def _qubit_sync_warnings(caplog) -> list[str]:
+    return [
+        record.getMessage()
+        for record in caplog.records
+        if record.name == "purr" and "qubit sync" in record.getMessage()
+    ]
+
+
+def test_materialise_does_not_warn_about_default_native_gates(monkeypatch, caplog):
+    with caplog.at_level("WARNING"):
+        _materialise_one_qubit(monkeypatch)
+    assert _qubit_sync_warnings(caplog) == []
+
+
+def test_materialise_warns_about_an_unsynced_native_override(monkeypatch, caplog):
+    """PuRR materialisation does not run full validation, so it runs the sync check
+    itself."""
+    unsynced_x = OperationData(
+        id="X",
+        kind="native",
+        interface="public",
+        variants=(
+            OperationVariantData(
+                operation_steps=(OperationReferenceStepData(operation_id="X_pi"),)
+            ),
+        ),
+    )
+    with caplog.at_level("WARNING"):
+        model = _materialise_one_qubit(monkeypatch, extra_operations=(unsynced_x,))
+    (qubit,) = model.qubits
+    assert [message for message in _qubit_sync_warnings(caplog) if "'X'" in message] == [
+        f"Native gate 'X' on qubit {qubit.id}: variant 0 does not {side} with a qubit "
+        f"sync on qubits ['{qubit.id}']."
+        for side in ("start", "end")
+    ]

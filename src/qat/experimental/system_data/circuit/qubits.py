@@ -18,6 +18,7 @@ from qat.experimental.system_data.canonical.schema import (
     OperationReferenceStepData,
     PulseOperationStepData,
     QubitData,
+    QubitSyncOperationStepData,
     ReadoutProbabilityData,
     SyncOperationStepData,
     WaveformData,
@@ -67,12 +68,17 @@ def _pulse_duration_modes(
     qubit: QubitData,
     qubit_by_id: dict[str, QubitData],
     _visited: frozenset[tuple[str, str]],
+    start: dict[tuple[str, str], int] | None = None,
 ) -> dict[tuple[str, str], int] | None:
     """Accumulate per-mode durations for the default variant; ``None`` if unresolvable.
 
     Keys are ``(qubit_id, mode_id)`` so that identically-named modes on different
     qubits remain distinct. :class:`SyncOperationStepData` aligns all named modes
-    on the current qubit to the same value (barrier semantics).
+    on the current qubit to the same value (barrier semantics), and
+    :class:`QubitSyncOperationStepData` does the same for every mode of the named qubits.
+
+    ``start`` holds the caller's mode times when this is a called operation, so a sync
+    inside it also aligns the work the caller did before the call.
     """
     key = (qubit.id, operation.id)
     if key in _visited:
@@ -81,7 +87,7 @@ def _pulse_duration_modes(
     if default_variant is None:
         return None
     visited = _visited | {key}
-    modes: dict[tuple[str, str], int] = {}
+    modes = dict(start or {})
     for step in default_variant.operation_steps:
         match step:
             case PulseOperationStepData() as pulse_step:
@@ -111,6 +117,17 @@ def _pulse_duration_modes(
                 synced = max((modes.get(mk, 0) for mk in mks), default=0)
                 for mk in mks:
                     modes[mk] = synced
+            case QubitSyncOperationStepData() as qubit_sync_step:
+                synced_qubits = [qubit_by_id.get(qid) for qid in qubit_sync_step.qubit_ids]
+                if None in synced_qubits:
+                    return None
+                synced_ids = {q.id for q in synced_qubits}
+                mks = {(q.id, mode.id) for q in synced_qubits for mode in q.modes}
+                # Include modes used so far that the qubit does not declare.
+                mks |= {mk for mk in modes if mk[0] in synced_ids}
+                synced = max((modes.get(mk, 0) for mk in mks), default=0)
+                for mk in mks:
+                    modes[mk] = synced
             case OperationReferenceStepData() as ref_step:
                 target_qubit = (
                     qubit_by_id.get(ref_step.qubit_id) if ref_step.qubit_id else qubit
@@ -123,17 +140,19 @@ def _pulse_duration_modes(
                 )
                 if ref_op is None:
                     return None
-                sub = _pulse_duration_modes(ref_op, target_qubit, qubit_by_id, visited)
+                sub = _pulse_duration_modes(
+                    ref_op, target_qubit, qubit_by_id, visited, modes
+                )
                 if sub is None:
                     return None
-                for mk, d in sub.items():
-                    modes[mk] = modes.get(mk, 0) + d
+                modes = sub
             case OperationData() as operation_step:
-                sub = _pulse_duration_modes(operation_step, qubit, qubit_by_id, visited)
+                sub = _pulse_duration_modes(
+                    operation_step, qubit, qubit_by_id, visited, modes
+                )
                 if sub is None:
                     return None
-                for mk, d in sub.items():
-                    modes[mk] = modes.get(mk, 0) + d
+                modes = sub
             case ErrorOperationStepData():
                 return None
             case AcquireOperationStepData():

@@ -575,6 +575,25 @@ class SyncOperationStepData:
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
+class QubitSyncOperationStepData:
+    """Synchronisation of every frame of a set of qubits.
+
+    Names qubits, not modes, so it covers a frame added to a qubit later without changing
+    the operation. The lowering pass decides which of the qubits' frames it aligns, since
+    some may not be in use.
+
+    Gate lowering assumes a ``"native"`` or ``"composite"`` gate starts and finishes on
+    aligned frames, so each of its variants should start and end with one on all the
+    gate's qubits. The schema does not require it; materialisation warns when one does
+    not.
+
+    :ivar qubit_ids: The ids of the qubits to synchronise, the owning qubit's included.
+    """
+
+    qubit_ids: frozenset[str]
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
 class PhaseShiftOperationStepData:
     """Virtual phase-shift step applied to a mode's reference frame.
 
@@ -664,6 +683,7 @@ OperationStepData = (
     | AcquireOperationStepData
     | DelayOperationStepData
     | SyncOperationStepData
+    | QubitSyncOperationStepData
     | PhaseShiftOperationStepData
     | PhaseSetOperationStepData
     | OperationReferenceStepData

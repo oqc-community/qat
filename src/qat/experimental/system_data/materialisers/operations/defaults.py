@@ -18,7 +18,8 @@ none is ``"composite"``.
 
 - **native:** ``SX``, ``ecr_<t>``, ``rz``, ``measure``, ``reset``, ``delay``, ``id``
   and ``initiate``, and ``X`` when the qubit plays X(π) as one ``X_pi``. They play
-  pulses or call primitives only.
+  pulses or call primitives only, and each starts and ends with a qubit sync on all
+  its qubits: the owner, and the target for ``ecr_<t>``.
 - **primitive:** ``X_pi_2``, ``X_pi``, ``zx_<t>`` on the control, the tones it plays
   (``zx_pi_4_tones_<control>``, on the target) and the reset methods.
 - **gate:** every other operation, ``rx``, ``ry`` and ``U`` included, and ``X`` as
@@ -27,6 +28,9 @@ none is ``"composite"``.
 
 Overriding
 ----------
+
+An override of a native gate should keep its qubit syncs: materialisation warns when it
+does not.
 
 ``rx`` and ``ry`` decompose into ``SX`` and ``X``. So a device whose ``rx`` and ``ry``
 are native, with ``X`` and ``SX`` as ``rx(π)`` and ``rx(π/2)``, must override ``rx``,
@@ -84,6 +88,7 @@ from qat.experimental.system_data.canonical.schema import (
     OperationVariantData,
     PhaseShiftOperationStepData,
     PulseOperationStepData,
+    QubitSyncOperationStepData,
     ResetData,
     SyncOperationStepData,
 )
@@ -130,6 +135,24 @@ def _simple_operation(
         interface=interface,
         parameters=parameters,
         variants=(_unconditional(*steps),),
+    )
+
+
+def _native_operation(
+    id: str,
+    interface: Literal["public", "private"],
+    *steps: Any,
+    qubit_ids: tuple[str, ...],
+    parameters: tuple[OperationParameterData, ...] = (),
+) -> OperationData:
+    """Native gate with one unconditional variant, which starts and ends with a qubit sync.
+
+    The syncs cover ``qubit_ids``, the owner included, so the gate starts and finishes on
+    aligned frames of all its qubits.
+    """
+    sync = QubitSyncOperationStepData(qubit_ids=frozenset(qubit_ids))
+    return _simple_operation(
+        id, "native", interface, sync, *steps, sync, parameters=parameters
     )
 
 
@@ -306,7 +329,7 @@ def make_x_pi_operation() -> OperationData:
 # fixed-angle aliases defined in the next section.
 
 
-def make_rz_gate(control_qubit_ids: tuple[str, ...] = ()) -> OperationData:
+def make_rz_gate(qubit_id: str, control_qubit_ids: tuple[str, ...] = ()) -> OperationData:
     """Return the Rz(θ) virtual rotation gate.
 
     The canonical parameterized Z-axis rotation. All named Z-axis gates (``Z``,
@@ -322,6 +345,7 @@ def make_rz_gate(control_qubit_ids: tuple[str, ...] = ()) -> OperationData:
     No physical pulse is emitted; the runtime implements each step as a frame-offset
     update.
 
+    :param qubit_id: Identifier of the qubit that owns the gate.
     :param control_qubit_ids: Identifiers of the qubits that drive this qubit.
     """
     theta_param = OperationParameterData(
@@ -337,14 +361,14 @@ def make_rz_gate(control_qubit_ids: tuple[str, ...] = ()) -> OperationData:
             for mode_ref in _cross_resonance_modes(control_id)
         ),
     )
-    return _simple_operation(
+    return _native_operation(
         "rz",
-        "native",
         "public",
         *(
             PhaseShiftOperationStepData(mode_ref=mode_ref, phase=_theta_ref)
             for mode_ref in mode_refs
         ),
+        qubit_ids=(qubit_id,),
         parameters=(theta_param,),
     )
 
@@ -480,17 +504,21 @@ def make_ry_gate() -> OperationData:
 # only when the qubit plays X(π) as one ``X_pi`` pulse.
 
 
-def make_x_gate(has_x_pi: bool = True) -> OperationData:
+def make_x_gate(qubit_id: str, has_x_pi: bool = True) -> OperationData:
     """Return the X (Pauli-X) gate.
 
     When the qubit plays X(π) as one ``X_pi``, ``X`` is native and plays it. Otherwise,
     it is a gate that calls ``SX`` twice.
 
+    :param qubit_id: Identifier of the qubit that owns the gate.
     :param has_x_pi: Whether the qubit plays X(π) as one calibrated ``X_pi`` pulse.
     """
     if has_x_pi:
-        return _simple_operation(
-            "X", "native", "public", OperationReferenceStepData(operation_id="X_pi")
+        return _native_operation(
+            "X",
+            "public",
+            OperationReferenceStepData(operation_id="X_pi"),
+            qubit_ids=(qubit_id,),
         )
     # Two SX differ from the legacy X(π) without a direct pulse only by a global phase;
     # see _x_pi_steps.
@@ -509,10 +537,16 @@ def make_z_gate() -> OperationData:
     return _make_fixed_angle_rotation_gate("Z", "rz", _PI)
 
 
-def make_sx_operation() -> OperationData:
-    """Return the native SX (√X) gate: one ``X_pi_2`` pulse."""
-    return _simple_operation(
-        "SX", "native", "public", OperationReferenceStepData(operation_id="X_pi_2")
+def make_sx_operation(qubit_id: str) -> OperationData:
+    """Return the native SX (√X) gate: one ``X_pi_2`` pulse.
+
+    :param qubit_id: Identifier of the qubit that owns the gate.
+    """
+    return _native_operation(
+        "SX",
+        "public",
+        OperationReferenceStepData(operation_id="X_pi_2"),
+        qubit_ids=(qubit_id,),
     )
 
 
@@ -591,19 +625,21 @@ def make_had_operation() -> OperationData:
 # ── Readout ───────────────────────────────────────────────────────────────────
 
 
-def make_measure_operation() -> OperationData:
+def make_measure_operation(qubit_id: str) -> OperationData:
     """Return the measure gate.
 
     Sends a measurement pulse on the ``readout_measure`` mode (using the ``measure``
     waveform definition) and captures the qubit response on the ``readout_acquire`` mode
     (using the ``acquire`` acquire definition).
+
+    :param qubit_id: Identifier of the qubit that owns the gate.
     """
-    return _simple_operation(
+    return _native_operation(
         "measure",
-        "native",
         "public",
         PulseOperationStepData(mode_id="readout_measure", waveform_definition="measure"),
         AcquireOperationStepData(mode_id="readout_acquire", acquire_definition="acquire"),
+        qubit_ids=(qubit_id,),
     )
 
 
@@ -650,6 +686,7 @@ def make_ddrop_reset_operation(
 
 
 def make_reset_operation(
+    qubit_id: str,
     reset_methods: tuple[ResetData, ...] = (),
     default_reset_method: str | None = None,
 ) -> OperationData:
@@ -658,6 +695,8 @@ def make_reset_operation(
     The reset method is selected from top-level reset metadata: ``default_reset_method``
     identifies the method type, which is resolved against ``reset_methods`` and mapped to
     the method's ``operation_name`` attribute.
+
+    :param qubit_id: Identifier of the qubit that owns the gate.
     """
     resolved_methods, resolved_default = _resolve_reset_methods(
         reset_methods,
@@ -665,11 +704,11 @@ def make_reset_operation(
     )
     method = next(item for item in resolved_methods if item.type == resolved_default)
 
-    return _simple_operation(
+    return _native_operation(
         "reset",
-        "native",
         "public",
         OperationReferenceStepData(operation_id=method.operation_name),
+        qubit_ids=(qubit_id,),
     )
 
 
@@ -792,7 +831,9 @@ def make_zx_operation(
     )
 
 
-def make_ecr_operation(target_qubit_id: str, has_x_pi: bool = True) -> OperationData:
+def make_ecr_operation(
+    target_qubit_id: str, own_qubit_id: str, has_x_pi: bool = True
+) -> OperationData:
     """Return the native ECR (echoed cross-resonance) gate targeting ``target_qubit_id``.
 
     Plays::
@@ -802,11 +843,11 @@ def make_ecr_operation(target_qubit_id: str, has_x_pi: bool = True) -> Operation
     It calls the X(π) pulses directly, not the ``X`` gate, so it is native.
 
     :param target_qubit_id: Identifier of the target qubit (e.g. ``"q1"``).
+    :param own_qubit_id: Identifier of the owning control qubit (e.g. ``"q0"``).
     :param has_x_pi: Whether the control plays X(π) as one calibrated ``X_pi`` pulse.
     """
-    return _simple_operation(
+    return _native_operation(
         f"ecr_{target_qubit_id}",
-        "native",
         "private",
         OperationReferenceStepData(
             operation_id=f"zx_{target_qubit_id}",
@@ -817,6 +858,7 @@ def make_ecr_operation(target_qubit_id: str, has_x_pi: bool = True) -> Operation
             operation_id=f"zx_{target_qubit_id}",
             arguments=(("theta", _NEG_PI_OVER_4),),
         ),
+        qubit_ids=(own_qubit_id, target_qubit_id),
     )
 
 
@@ -1088,22 +1130,17 @@ def make_u2_gate() -> OperationData:
     )
 
 
-def make_id_gate() -> OperationData:
+def make_id_gate(qubit_id: str) -> OperationData:
     """Return the identity gate.
 
-    ``id`` in QASM2 ``qelib1.inc`` is a no-op. Represented as an unconditional
-    variant with no operation steps.
+    ``id`` in QASM2 ``qelib1.inc`` is a no-op: its one variant only syncs the qubit.
+
+    :param qubit_id: Identifier of the qubit that owns the gate.
     """
-    return OperationData(
-        id="id",
-        kind="native",
-        interface="public",
-        parameters=(),
-        variants=(_unconditional(),),
-    )
+    return _native_operation("id", "public", qubit_ids=(qubit_id,))
 
 
-def make_delay_operation() -> OperationData:
+def make_delay_operation(qubit_id: str) -> OperationData:
     """Return the ``delay`` operation.
 
     Delays the ``drive`` mode by ``duration`` picoseconds. Corresponds to the
@@ -1115,6 +1152,7 @@ def make_delay_operation() -> OperationData:
     schema convention used by
     :class:`~qat.experimental.system_data.canonical.schema.DelayOperationStepData`.
 
+    :param qubit_id: Identifier of the qubit that owns the gate.
     :returns: A ``delay`` operation with a single ``duration`` parameter forwarded
         to a :class:`~qat.experimental.system_data.canonical.schema.DelayOperationStepData`
         on the ``drive`` mode.
@@ -1123,16 +1161,12 @@ def make_delay_operation() -> OperationData:
         name="duration", type_expr="int", units="picoseconds"
     )
     _duration_ref = OperationParameterRefData(parameter="duration")
-    return OperationData(
-        id="delay",
-        kind="native",
-        interface="public",
+    return _native_operation(
+        "delay",
+        "public",
+        DelayOperationStepData(mode_id="drive", duration=_duration_ref),
+        qubit_ids=(qubit_id,),
         parameters=(_duration_param,),
-        variants=(
-            _unconditional(
-                DelayOperationStepData(mode_id="drive", duration=_duration_ref),
-            ),
-        ),
     )
 
 
@@ -1224,7 +1258,7 @@ class DefaultOperationBuilder(AbstractOperationBuilder):
 
     def make_x_gate(self) -> OperationData:
         """Return the native X (Pauli-X) gate."""
-        return make_x_gate(has_x_pi=self.has_x_pi)
+        return make_x_gate(self.qubit_id, has_x_pi=self.has_x_pi)
 
     def make_y_gate(self) -> OperationData:
         """Return the Y (Pauli-Y) fixed-angle alias gate: ry(π)."""
@@ -1240,7 +1274,7 @@ class DefaultOperationBuilder(AbstractOperationBuilder):
 
     def make_sx_operation(self) -> OperationData:
         """Return the SX (√X) gate."""
-        return make_sx_operation()
+        return make_sx_operation(self.qubit_id)
 
     def make_sxdg_operation(self) -> OperationData:
         """Return the SXdg (√X†) gate."""
@@ -1274,7 +1308,7 @@ class DefaultOperationBuilder(AbstractOperationBuilder):
 
     def make_rz_gate(self) -> OperationData:
         """Return the Rz(θ) gate."""
-        return make_rz_gate(control_qubit_ids=self.control_qubit_ids)
+        return make_rz_gate(self.qubit_id, control_qubit_ids=self.control_qubit_ids)
 
     def make_u1_gate(self) -> OperationData:
         """Return the U1(λ) gate."""
@@ -1286,25 +1320,26 @@ class DefaultOperationBuilder(AbstractOperationBuilder):
 
     def make_id_gate(self) -> OperationData:
         """Return the identity gate."""
-        return make_id_gate()
+        return make_id_gate(self.qubit_id)
 
     def make_delay_operation(self) -> OperationData:
         """Return the delay operation (duration in picoseconds)."""
-        return make_delay_operation()
+        return make_delay_operation(self.qubit_id)
 
     # ── Readout / lifecycle ───────────────────────────────────────────────────
 
     def make_measure_operation(self) -> OperationData:
         """Return the measure operation."""
-        return make_measure_operation()
+        return make_measure_operation(self.qubit_id)
 
     def make_initiate_operation(self) -> OperationData:
         """Return the initiate operation."""
-        return make_initiate_operation()
+        return make_initiate_operation(self.qubit_id)
 
     def make_reset_operation(self) -> OperationData:
         """Return the reset operation."""
         return make_reset_operation(
+            self.qubit_id,
             reset_methods=self.reset_methods,
             default_reset_method=self.default_reset_method,
         )
@@ -1342,7 +1377,11 @@ class DefaultOperationBuilder(AbstractOperationBuilder):
 
     def make_ecr_operation(self, target_qubit_id: str) -> OperationData:
         """Return the ECR gate targeting ``target_qubit_id``."""
-        return make_ecr_operation(target_qubit_id=target_qubit_id, has_x_pi=self.has_x_pi)
+        return make_ecr_operation(
+            target_qubit_id=target_qubit_id,
+            own_qubit_id=self.qubit_id,
+            has_x_pi=self.has_x_pi,
+        )
 
     def make_cnot_operation(self, target_qubit_id: str) -> OperationData:
         """Return the CNOT gate targeting ``target_qubit_id``."""
@@ -1352,7 +1391,7 @@ class DefaultOperationBuilder(AbstractOperationBuilder):
 # ── Convenience aggregates ────────────────────────────────────────────────────
 
 
-def make_initiate_operation() -> OperationData:
+def make_initiate_operation(qubit_id: str) -> OperationData:
     """Return the ``initiate`` operation.
 
     For the default transmon gate set this is a no-op: the qubit is assumed to
@@ -1361,19 +1400,10 @@ def make_initiate_operation() -> OperationData:
     (e.g. spin qubits, cat qubits, or mid-circuit reset strategies) should
     override this with a concrete variant that drives the appropriate hardware
     sequence.
+
+    :param qubit_id: Identifier of the qubit that owns the gate.
     """
-    return OperationData(
-        id="initiate",
-        kind="native",
-        interface="public",
-        parameters=(),
-        variants=(
-            OperationVariantData(
-                when=None,
-                operation_steps=(),
-            ),
-        ),
-    )
+    return _native_operation("initiate", "public", qubit_ids=(qubit_id,))
 
 
 def make_default_operations(
