@@ -7,6 +7,7 @@ from functools import partial
 import numpy as np
 import pytest
 
+from qat.experimental.system_data.canonical.operation_ids import split_operation_id
 from qat.experimental.system_data.canonical.schema import (
     AcquireOperationStepData,
     AttributeEntry,
@@ -35,7 +36,6 @@ from qat.experimental.system_data.materialisers.operations.defaults import (
     make_ccnot_operation,
     make_cnot_operation,
     make_cswap_operation,
-    make_cx_operation,
     make_cy_operation,
     make_cz_operation,
     make_ddrop_reset_operation,
@@ -84,17 +84,17 @@ def _gate_body(variant: OperationVariantData, *qubit_ids: str) -> tuple:
 
 _SINGLE_QUBIT_PUBLIC_IDS = frozenset(
     {
-        "Z",
-        "X",
-        "Y",
-        "U",
-        "H",
-        "SX",
-        "SXdg",
-        "S",
-        "Sdg",
-        "T",
-        "Tdg",
+        "z",
+        "x",
+        "y",
+        "u3",
+        "h",
+        "sx",
+        "sxdg",
+        "s",
+        "sdg",
+        "t",
+        "tdg",
         "rx",
         "ry",
         "rz",
@@ -107,7 +107,7 @@ _SINGLE_QUBIT_PUBLIC_IDS = frozenset(
         "reset",
     }
 )
-_SINGLE_QUBIT_PRIVATE_IDS = frozenset({"X_pi_2", "X_pi", "passive_reset"})
+_SINGLE_QUBIT_PRIVATE_IDS = frozenset({"x_pi_2", "x_pi", "passive_reset"})
 _SINGLE_QUBIT_ALL_IDS = _SINGLE_QUBIT_PUBLIC_IDS | _SINGLE_QUBIT_PRIVATE_IDS
 
 _PI_OVER_2 = OperationBinaryExprData(
@@ -130,19 +130,19 @@ def _target_ids(control: str) -> frozenset[str]:
 @pytest.mark.parametrize(
     "make_fn, expected_id, expected_kind, expected_interface",
     [
-        (make_x_pi_2_operation, "X_pi_2", "primitive", "private"),
-        (make_x_pi_operation, "X_pi", "primitive", "private"),
-        (make_z_gate, "Z", "gate", "public"),
-        (partial(make_x_gate, "q0"), "X", "native", "public"),
-        (make_y_gate, "Y", "gate", "public"),
-        (make_u_gate, "U", "gate", "public"),
-        (make_had_operation, "H", "gate", "public"),
-        (partial(make_sx_operation, "q0"), "SX", "native", "public"),
-        (make_sxdg_operation, "SXdg", "gate", "public"),
-        (make_s_operation, "S", "gate", "public"),
-        (make_sdg_operation, "Sdg", "gate", "public"),
-        (make_t_operation, "T", "gate", "public"),
-        (make_tdg_operation, "Tdg", "gate", "public"),
+        (make_x_pi_2_operation, "x_pi_2", "primitive", "private"),
+        (make_x_pi_operation, "x_pi", "primitive", "private"),
+        (make_z_gate, "z", "gate", "public"),
+        (partial(make_x_gate, "q0"), "x", "native", "public"),
+        (make_y_gate, "y", "gate", "public"),
+        (make_u_gate, "u3", "gate", "public"),
+        (make_had_operation, "h", "gate", "public"),
+        (partial(make_sx_operation, "q0"), "sx", "native", "public"),
+        (make_sxdg_operation, "sxdg", "gate", "public"),
+        (make_s_operation, "s", "gate", "public"),
+        (make_sdg_operation, "sdg", "gate", "public"),
+        (make_t_operation, "t", "gate", "public"),
+        (make_tdg_operation, "tdg", "gate", "public"),
         (partial(make_measure_operation, "q0"), "measure", "native", "public"),
         (partial(make_initiate_operation, "q0"), "initiate", "native", "public"),
         (partial(make_reset_operation, "q0"), "reset", "native", "public"),
@@ -269,7 +269,6 @@ def test_clifford_t_gate_theta_sign(make_fn, expected_sign):
     "make_fn, expected_id",
     [
         (lambda: make_swap_operation("q1"), "swap_q1"),
-        (lambda: make_cx_operation("q1"), "cx_q1"),
         (lambda: make_cy_operation("q1"), "cy_q1"),
         (lambda: make_cz_operation("q1"), "cz_q1"),
         (lambda: make_ccnot_operation("q1", "q2"), "ccnot_q1_q2"),
@@ -376,26 +375,26 @@ class TestRzGate:
 
 class TestXGate:
     def test_plays_one_x_pi(self):
-        """X is native: one X_pi where the qubit plays it."""
+        """``x`` is native: one ``x_pi`` where the qubit plays it."""
         (variant,) = make_x_gate("q0").variants
         assert variant.when is None
-        assert [s.operation_id for s in _gate_body(variant)] == ["X_pi"]
+        assert [s.operation_id for s in _gate_body(variant)] == ["x_pi"]
 
     def test_without_x_pi_is_a_gate_calling_sx_twice(self):
-        """Without a calibrated X_pi, X is a gate: it calls SX twice, not the pulses."""
+        """Without a calibrated ``x_pi``, ``x`` is a gate calling ``sx`` twice."""
         op = make_x_gate("q0", has_x_pi=False)
         assert op.kind == "gate"
         (variant,) = op.variants
         assert variant.when is None
-        assert [s.operation_id for s in variant.operation_steps] == ["SX", "SX"]
+        assert [s.operation_id for s in variant.operation_steps] == ["sx", "sx"]
 
 
 class TestSxGate:
     def test_plays_one_x_pi_2(self):
-        """SX is native: one X_pi_2."""
+        """``sx`` is native: one ``x_pi_2``."""
         (step,) = _gate_body(make_sx_operation("q0").variants[0])
         assert isinstance(step, OperationReferenceStepData)
-        assert (step.operation_id, step.arguments) == ("X_pi_2", ())
+        assert (step.operation_id, step.arguments) == ("x_pi_2", ())
 
 
 class TestRxGate:
@@ -427,7 +426,7 @@ class TestRxGate:
         default = op.variants[4]
         assert default.when is None
         (step,) = default.operation_steps
-        assert step.operation_id == "U"
+        assert step.operation_id == "u3"
         args = dict(step.arguments)
         assert set(args) == {"theta", "phi", "lambda"}
         assert isinstance(args["phi"], OperationUnaryExprData) and args["phi"].op == "neg"
@@ -436,14 +435,14 @@ class TestRxGate:
             and args["lambda"].op == "div"
         )
 
-    @pytest.mark.parametrize("variant_idx, expected_op", [(0, "SX"), (2, "X")])
+    @pytest.mark.parametrize("variant_idx, expected_op", [(0, "sx"), (2, "x")])
     def test_positive_variants_call_the_gate(self, op, variant_idx, expected_op):
         """Rx(π/2) is SX and rx(π) is X."""
         (step,) = op.variants[variant_idx].operation_steps
         assert isinstance(step, OperationReferenceStepData)
         assert step.operation_id == expected_op
 
-    @pytest.mark.parametrize("variant_idx, expected_core_op", [(1, "SX"), (3, "X")])
+    @pytest.mark.parametrize("variant_idx, expected_core_op", [(1, "sx"), (3, "x")])
     def test_negative_variants_are_z_wrapped(self, op, variant_idx, expected_core_op):
         """Θ < 0 uses rz(−π) → SX or X → rz(π), matching builder z-transform behavior."""
         z_pre, x_step, z_post = op.variants[variant_idx].operation_steps
@@ -488,7 +487,7 @@ class TestRyGate:
         assert variant.when.op == "isclose"
         z_pre, x, z_post = variant.operation_steps
         assert isinstance(z_pre, OperationReferenceStepData) and z_pre.operation_id == "rz"
-        assert isinstance(x, OperationReferenceStepData) and x.operation_id == "SX"
+        assert isinstance(x, OperationReferenceStepData) and x.operation_id == "sx"
         assert (
             isinstance(z_post, OperationReferenceStepData) and z_post.operation_id == "rz"
         )
@@ -501,7 +500,7 @@ class TestRyGate:
         """Θ ≈ ±π: rz(∓π/2) → X → rz(±π/2)."""
         for variant in op.variants[2:4]:
             assert isinstance(variant.when, OperationComparisonPredicateData)
-            assert [s.operation_id for s in variant.operation_steps] == ["rz", "X", "rz"]
+            assert [s.operation_id for s in variant.operation_steps] == ["rz", "x", "rz"]
 
     @pytest.mark.parametrize(
         "index, pre_z, post_z",
@@ -519,7 +518,7 @@ class TestRyGate:
         default = op.variants[4]
         assert default.when is None
         (step,) = default.operation_steps
-        assert step.operation_id == "U"
+        assert step.operation_id == "u3"
         args = dict(step.arguments)
         assert args["phi"] == 0.0
         assert args["lambda"] == 0.0
@@ -551,7 +550,7 @@ class TestUGate:
         assert isinstance(z_lamb.arguments[0][1], OperationBinaryExprData)
         assert z_lamb.arguments[0][1].op == "add"
 
-        assert isinstance(x1, OperationReferenceStepData) and x1.operation_id == "SX"
+        assert isinstance(x1, OperationReferenceStepData) and x1.operation_id == "sx"
 
         assert (
             isinstance(z_theta, OperationReferenceStepData) and z_theta.operation_id == "rz"
@@ -559,7 +558,7 @@ class TestUGate:
         assert isinstance(z_theta.arguments[0][1], OperationBinaryExprData)
         assert z_theta.arguments[0][1].op == "sub"
 
-        assert isinstance(x2, OperationReferenceStepData) and x2.operation_id == "SX"
+        assert isinstance(x2, OperationReferenceStepData) and x2.operation_id == "sx"
         assert isinstance(z_phi, OperationReferenceStepData) and z_phi.operation_id == "rz"
 
 
@@ -575,7 +574,7 @@ class TestHadamardGate:
         """Verify that H decomposes as Z → ry(π/2), matching the builder had()
         implementation."""
         z_step, y_step = op.variants[0].operation_steps
-        assert isinstance(z_step, OperationReferenceStepData) and z_step.operation_id == "Z"
+        assert isinstance(z_step, OperationReferenceStepData) and z_step.operation_id == "z"
         assert (
             isinstance(y_step, OperationReferenceStepData) and y_step.operation_id == "ry"
         )
@@ -812,7 +811,7 @@ class TestEcrOperation:
         return make_ecr_operation(target_qubit_id="q1", own_qubit_id="q0")
 
     def test_plays_x_pi_between_the_zx_calls(self, op):
-        """ECR is native: ZX(π/4), one X_pi where the control plays it, then ZX(−π/4)."""
+        """ECR is native: ZX(π/4), one ``x_pi`` where the control plays it, ZX(−π/4)."""
         assert op.id == "ecr_q1"
         assert op.interface == "private"
         (variant,) = op.variants
@@ -823,7 +822,7 @@ class TestEcrOperation:
             and zx_fwd.operation_id == "zx_q1"
         )
         assert dict(zx_fwd.arguments)["theta"].op == "div"  # π/4 = π÷4
-        assert isinstance(x, OperationReferenceStepData) and x.operation_id == "X_pi"
+        assert isinstance(x, OperationReferenceStepData) and x.operation_id == "x_pi"
         assert (
             isinstance(zx_rev, OperationReferenceStepData)
             and zx_rev.operation_id == "zx_q1"
@@ -836,7 +835,7 @@ class TestEcrOperation:
         ).variants
         assert variant.when is None
         assert [s.operation_id for s in _gate_body(variant, "q0", "q1")] == [
-            *("zx_q1", "X_pi_2", "X_pi_2", "zx_q1")
+            *("zx_q1", "x_pi_2", "x_pi_2", "zx_q1")
         ]
 
 
@@ -851,7 +850,7 @@ class TestCnotOperation:
         assert op.interface == "public"
         ecr, x_ctrl, z_ctrl, x_tgt = op.variants[0].operation_steps
         assert isinstance(ecr, OperationReferenceStepData) and ecr.operation_id == "ecr_q1"
-        assert isinstance(x_ctrl, OperationReferenceStepData) and x_ctrl.operation_id == "X"
+        assert isinstance(x_ctrl, OperationReferenceStepData) and x_ctrl.operation_id == "x"
         assert (
             isinstance(z_ctrl, OperationReferenceStepData) and z_ctrl.operation_id == "rz"
         )
@@ -945,12 +944,12 @@ class TestDefaultOperationBuilder:
     def test_private_single_qubit_operations_include_primitives(self, builder):
         """Verify that default private support ops include pulse and reset helpers."""
         ids = {op.id for op in builder.make_private_single_qubit_operations()}
-        assert ids == {"X_pi_2", "X_pi", "passive_reset"}
+        assert ids == {"x_pi_2", "x_pi", "passive_reset"}
 
     def test_private_single_qubit_operations_respect_has_x_pi(self, builder_no_x_pi):
-        """Verify has_x_pi=False removes X_pi while retaining reset support ops."""
+        """Verify has_x_pi=False removes ``x_pi`` while retaining reset support ops."""
         ids = {op.id for op in builder_no_x_pi.make_private_single_qubit_operations()}
-        assert ids == {"X_pi_2", "passive_reset"}
+        assert ids == {"x_pi_2", "passive_reset"}
 
     def test_private_single_qubit_operations_follow_reset_method_operation_name(self):
         """Verify private reset helper operation IDs come from reset metadata."""
@@ -1024,9 +1023,9 @@ class TestDefaultOperationBuilder:
     def test_extra_operations_override_default(self, builder):
         """Verify that an extra OperationData with a matching id replaces the default in
         build_single_qubit_operations."""
-        custom_h = OperationData(id="H", kind="gate", interface="public")
+        custom_h = OperationData(id="h", kind="gate", interface="public")
         ops = builder.build_single_qubit_operations(extra_operations=(custom_h,))
-        h_ops = [op for op in ops if op.id == "H"]
+        h_ops = [op for op in ops if op.id == "h"]
         assert len(h_ops) == 1 and h_ops[0] is custom_h
 
     def test_build_extra_operations_appended(self, builder):
@@ -1126,11 +1125,11 @@ class TestDefaultOperations:
             make_default_operations()  # type: ignore[call-arg]
 
     def test_without_x_pi_excludes_x_pi(self, ops_no_x_pi):
-        """Verify that has_x_pi=False removes X_pi from the full operation set."""
-        assert "X_pi" not in {op.id for op in ops_no_x_pi}
+        """Verify that has_x_pi=False removes ``x_pi`` from the full operation set."""
+        assert "x_pi" not in {op.id for op in ops_no_x_pi}
 
     def test_without_x_pi_no_operation_references_x_pi(self, ops_no_x_pi):
-        """With has_x_pi=False, no operation references X_pi, which is not built."""
+        """With has_x_pi=False, no operation references ``x_pi``, which is not built."""
         referenced = {
             step.operation_id
             for op in ops_no_x_pi
@@ -1138,7 +1137,7 @@ class TestDefaultOperations:
             for step in variant.operation_steps
             if isinstance(step, OperationReferenceStepData)
         }
-        assert "X_pi" not in referenced
+        assert "x_pi" not in referenced
 
     def test_extra_operations_append_new(self):
         """Verify that an extra OperationData with a new id is appended to the full
@@ -1175,8 +1174,8 @@ class TestDefaultOperations:
 
 _PRIMITIVE_IDS = frozenset(
     {
-        "X_pi_2",
-        "X_pi",
+        "x_pi_2",
+        "x_pi",
         "passive_reset",
         "ddrop_reset",
         "zx_q1",
@@ -1204,7 +1203,7 @@ def _make_coupled_q0_operations_with_resets() -> tuple[OperationData, ...]:
 
 
 _NATIVE_IDS = frozenset(
-    {"SX", "X", "ecr_q1", "rz", "measure", "reset", "delay", "id", "initiate"}
+    {"sx", "x", "ecr_q1", "rz", "measure", "reset", "delay", "id", "initiate"}
 )
 
 
@@ -1250,7 +1249,7 @@ def test_native_variants_start_and_end_with_a_qubit_sync(has_x_pi):
         "q0", coupled_qubit_ids=("q1",), control_qubit_ids=("q2",), has_x_pi=has_x_pi
     )
     natives = [op for op in operations if op.kind == "native"]
-    assert {op.id for op in natives} == (_NATIVE_IDS if has_x_pi else _NATIVE_IDS - {"X"})
+    assert {op.id for op in natives} == (_NATIVE_IDS if has_x_pi else _NATIVE_IDS - {"x"})
     for op in natives:
         gate_qubits = ("q0", "q1") if op.id == "ecr_q1" else ("q0",)
         for variant in op.variants:
@@ -1334,11 +1333,19 @@ def _operation_refs(operation: OperationData, owner: str):
                     yield step.qubit_id or owner, step.operation_id
 
 
-def test_default_operations_reference_operations_that_exist():
+def _materialise_echo(direct_x_pi: bool):
+    """Materialise a two-qubit echo model, each qubit playing X(π) directly or not."""
+    model = EchoModelLoader(qubit_count=2).load()
+    for qubit in model.qubits:
+        qubit.direct_x_pi = direct_x_pi
+    return materialise(source_payload=json.loads(model.get_calibration()))
+
+
+@pytest.mark.parametrize("direct_x_pi", [False, True], ids=["x_pi_2", "x_pi"])
+def test_default_operations_reference_operations_that_exist(direct_x_pi):
     """Every operation a default operation references exists on the qubit it names, on
     materialised echo qubits, including the ZX tones the control plays on the target."""
-    model = EchoModelLoader(qubit_count=2).load()
-    data = materialise(source_payload=json.loads(model.get_calibration()))
+    data = _materialise_echo(direct_x_pi)
     operations = {(qubit.id, op.id) for qubit in data.qubits for op in qubit.operations}
     references = {
         (qubit.id, operation.id, ref)
@@ -1348,6 +1355,48 @@ def test_default_operations_reference_operations_that_exist():
     }
     assert ("Q0", "zx_Q1", ("Q1", "zx_pi_4_tones_Q0")) in references
     assert {r for r in references if r[2] not in operations} == set()
+
+
+_OLD_IDS = {"X", "Y", "Z", "H", "U", "SX", "SXdg", "S", "Sdg", "T", "Tdg", "X_pi", "X_pi_2"}
+
+
+def _assert_ids_are_lower_case(ids: set[str], qubit_ids: set[str]) -> None:
+    """Every id is lower case apart from its qubit suffix, with ``u3`` and no ``cx``."""
+    names = {split_operation_id(op_id, qubit_ids).name for op_id in ids}
+    assert {name for name in names if name != name.lower()} == set()
+    assert "u3" in names
+    assert "cx" not in names
+
+
+@pytest.mark.parametrize("has_x_pi", [False, True])
+def test_default_operation_ids_are_lower_case(has_x_pi):
+    """The ids were renamed to lower case; ``U`` is ``u3`` and ``cx_<t>`` is gone."""
+    operations = make_default_operations(
+        qubit_id="q0",
+        coupled_qubit_ids=("q1",),
+        control_qubit_ids=("q1",),
+        has_x_pi=has_x_pi,
+    )
+    ids = {op.id for op in operations}
+    _assert_ids_are_lower_case(ids, {"q0", "q1"})
+    assert ("x_pi" in ids) is has_x_pi
+    assert ids.isdisjoint(_OLD_IDS)
+
+
+@pytest.mark.parametrize("direct_x_pi", [False, True], ids=["x_pi_2", "x_pi"])
+def test_echo_operation_ids_are_lower_case(direct_x_pi):
+    """The same holds on materialised echo qubits, the ids they reference included."""
+    data = _materialise_echo(direct_x_pi)
+    qubit_ids = {qubit.id for qubit in data.qubits}
+    ids = {op.id for qubit in data.qubits for op in qubit.operations}
+    references = {
+        ref[1]
+        for qubit in data.qubits
+        for operation in qubit.operations
+        for ref in _operation_refs(operation, qubit.id)
+    }
+    _assert_ids_are_lower_case(ids | references, qubit_ids)
+    assert ("x_pi" in ids) is direct_x_pi
 
 
 # ── Device overrides ──────────────────────────────────────────────────────────
@@ -1428,11 +1477,11 @@ class _NativeRotationBuilder(DefaultOperationBuilder):
         return _native_rotation("ry")
 
     def make_x_gate(self) -> OperationData:
-        return _rx_alias("X", OperationNamedConstantData(name="pi"))
+        return _rx_alias("x", OperationNamedConstantData(name="pi"))
 
     def make_sx_operation(self) -> OperationData:
         return _rx_alias(
-            "SX",
+            "sx",
             OperationBinaryExprData(
                 op="div", left=OperationNamedConstantData(name="pi"), right=2
             ),
@@ -1443,7 +1492,7 @@ class _OnlyXOverriddenBuilder(DefaultOperationBuilder):
     """An override that moved only X to rx(π), as worked before rx called X."""
 
     def make_x_gate(self) -> OperationData:
-        return _rx_alias("X", OperationNamedConstantData(name="pi"))
+        return _rx_alias("x", OperationNamedConstantData(name="pi"))
 
 
 def test_native_rotation_override_has_no_cycle():
@@ -1453,7 +1502,7 @@ def test_native_rotation_override_has_no_cycle():
     assert _reference_cycle(operations) is None
     kinds = {op.id: op.kind for op in operations}
     assert (kinds["rx"], kinds["ry"]) == ("native", "native")
-    assert (kinds["X"], kinds["SX"]) == ("gate", "gate")
+    assert (kinds["x"], kinds["sx"]) == ("gate", "gate")
     ids = {op.id for op in operations}
     referenced = {
         step.operation_id
@@ -1470,14 +1519,14 @@ def test_overriding_only_x_as_rx_makes_a_cycle():
     operations = _OnlyXOverriddenBuilder(qubit_id="q0").build()
     cycle = _reference_cycle(operations)
     assert cycle[0] == cycle[-1]
-    assert set(cycle) == {"X", "rx"}
+    assert set(cycle) == {"x", "rx"}
 
 
 def test_two_x_pi_2_match_the_legacy_x_pi_up_to_global_phase():
-    """Without a direct X(π), QuantumInstructionBuilder plays rz(3π/2), X_pi_2, X_pi_2,
+    """Without a direct X(π), QuantumInstructionBuilder plays rz(3π/2), X(π/2), X(π/2),
     rz(−π/2).
 
-    The default X and ECR play only the two X_pi_2; the rotation is the same.
+    The default ``x`` and ``ecr`` play only the two ``x_pi_2``; the rotation is the same.
     """
 
     def rx(theta):

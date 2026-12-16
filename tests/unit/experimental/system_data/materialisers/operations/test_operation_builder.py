@@ -13,37 +13,37 @@ def _op(op_id: str, interface: str = "public") -> OperationData:
 
 class _BuilderWithoutPrivateOps(AbstractOperationBuilder):
     def make_z_operation(self) -> OperationData:
-        return _op("Z")
+        return _op("z")
 
     def make_x_gate(self) -> OperationData:
-        return _op("X")
+        return _op("x")
 
     def make_y_gate(self) -> OperationData:
-        return _op("Y")
+        return _op("y")
 
     def make_u_gate(self) -> OperationData:
-        return _op("U")
+        return _op("u3")
 
     def make_had_operation(self) -> OperationData:
-        return _op("H")
+        return _op("h")
 
     def make_sx_operation(self) -> OperationData:
-        return _op("SX")
+        return _op("sx")
 
     def make_sxdg_operation(self) -> OperationData:
-        return _op("SXdg")
+        return _op("sxdg")
 
     def make_s_operation(self) -> OperationData:
-        return _op("S")
+        return _op("s")
 
     def make_sdg_operation(self) -> OperationData:
-        return _op("Sdg")
+        return _op("sdg")
 
     def make_t_operation(self) -> OperationData:
-        return _op("T")
+        return _op("t")
 
     def make_tdg_operation(self) -> OperationData:
-        return _op("Tdg")
+        return _op("tdg")
 
     def make_rx_gate(self) -> OperationData:
         return _op("rx")

@@ -11,6 +11,10 @@ Every op that takes a qubit consumes it, so a qubit value should be used once. O
 verifiers check this only within one op: a two-qubit gate or a barrier rejects the same
 qubit twice. Checking it across a whole program is left to a verification pass.
 
+Each op a device implements names the system-data operation that does it with
+:class:`OperationNameTrait`: ``gate.op.cx`` is ``cnot``. Ops with no operation of their own,
+such as a barrier, have none.
+
 Gate ops are not ``Pure``. They change the state of a qubit, and dead-code elimination would
 otherwise delete a gate whose result is unused.
 """
@@ -32,7 +36,7 @@ from xdsl.irdl import (
 )
 from xdsl.utils.exceptions import VerifyException
 
-from qat.experimental.dialect.gate.ir.traits import CliffordTrait
+from qat.experimental.dialect.gate.ir.traits import CliffordTrait, OperationNameTrait
 from qat.experimental.dialect.gate.ir.types import (
     AlgorithmicQubitType,
     PhysicalQubitType,
@@ -110,6 +114,7 @@ class AllocatePhysicalQubitOp(AllocateQubitOp):
     """Allocates a new physical qubit, initialised to the |0⟩ state."""
 
     name = "gate.op.allocate_qubit.physical"
+    traits = traits_def(OperationNameTrait("initiate"))
     result = result_def(PhysicalQubitType)
 
     def __init__(self, index: IntegerAttr | int):
@@ -146,6 +151,7 @@ class MeasureOp(IRDLOperation):
     """
 
     name = "gate.op.measure"
+    traits = traits_def(OperationNameTrait("measure"))
     qubit = operand_def(QubitType)
     result = result_def(i1)
 
@@ -316,6 +322,7 @@ class HOp(CliffordOneQubitGate):
     """The Hadamard gate."""
 
     name = "gate.op.h"
+    traits = traits_def(OperationNameTrait("h"))
 
 
 @irdl_op_definition
@@ -323,6 +330,15 @@ class XOp(CliffordOneQubitGate):
     """The Pauli-X gate."""
 
     name = "gate.op.x"
+    traits = traits_def(OperationNameTrait("x"))
+
+
+@irdl_op_definition
+class SXOp(CliffordOneQubitGate):
+    """The square root of the Pauli-X gate, √X."""
+
+    name = "gate.op.sx"
+    traits = traits_def(OperationNameTrait("sx"))
 
 
 @irdl_op_definition
@@ -330,6 +346,7 @@ class CZOp(CliffordTwoQubitGate):
     """The controlled-Z gate."""
 
     name = "gate.op.cz"
+    traits = traits_def(OperationNameTrait("cz"))
 
 
 @irdl_op_definition
@@ -337,6 +354,18 @@ class CXOp(CliffordDirectionalTwoQubitGate):
     """The controlled-X (CNOT) gate."""
 
     name = "gate.op.cx"
+    traits = traits_def(OperationNameTrait("cnot"))
+
+
+@irdl_op_definition
+class ECROp(CliffordDirectionalTwoQubitGate):
+    """The echoed cross-resonance gate.
+
+    It is not symmetric: the first qubit is the control, the second the target.
+    """
+
+    name = "gate.op.ecr"
+    traits = traits_def(OperationNameTrait("ecr"))
 
 
 @irdl_op_definition
@@ -344,6 +373,7 @@ class RZOp(OneAngleGate):
     """A rotation about the Z axis by ``theta``."""
 
     name = "gate.op.rz"
+    traits = traits_def(OperationNameTrait("rz"))
 
 
 @irdl_op_definition
@@ -351,6 +381,7 @@ class U3Op(ThreeAngleGate):
     """The general single-qubit gate U3(theta, phi, lambda)."""
 
     name = "gate.op.u3"
+    traits = traits_def(OperationNameTrait("u3"))
 
 
 @irdl_op_definition
@@ -364,6 +395,7 @@ class ResetOp(IRDLOperation):
     """
 
     name = "gate.op.reset"
+    traits = traits_def(OperationNameTrait("reset"))
     qubit = operand_def(_QUBIT_TYPE_BIND)
     result = result_def(_QUBIT_TYPE_BIND)
 
@@ -385,7 +417,7 @@ class IdentityOp(IRDLOperation):
     """
 
     name = "gate.op.identity"
-    traits = traits_def(CliffordTrait())
+    traits = traits_def(CliffordTrait(), OperationNameTrait("id"))
 
     qubit = operand_def(_QUBIT_TYPE_BIND)
     result = result_def(_QUBIT_TYPE_BIND)

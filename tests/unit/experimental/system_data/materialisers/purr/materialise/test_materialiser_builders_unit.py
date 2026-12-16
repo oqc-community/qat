@@ -391,7 +391,7 @@ def test_build_operations_adds_topology_derived_operations_with_target_owned_crc
 
 
 def test_build_operations_omits_x_pi_when_uncalibrated():
-    """Without a calibrated X(π) pulse there is no ``X_pi``, and ``X`` calls ``SX``
+    """Without a calibrated X(π) pulse there is no ``x_pi``, and ``x`` calls ``sx``
     twice."""
     qubit_payload = {
         "id": "q0",
@@ -401,8 +401,8 @@ def test_build_operations_omits_x_pi_when_uncalibrated():
 
     operations = _build_operations(qubit_payload)
 
-    assert "X_pi" not in {operation.id for operation in operations}
-    assert _x_references(qubit_payload) == {"SX"}
+    assert "x_pi" not in {operation.id for operation in operations}
+    assert _x_references(qubit_payload) == {"sx"}
 
 
 def test_build_operations_extracts_ddrop_delay_from_payload():
@@ -1525,7 +1525,7 @@ def test_purr_model_target_tones_use_their_own_channels():
 
 
 def _x_references(payload: dict) -> set[str]:
-    x = next(op for op in _build_operations(payload) if op.id == "X")
+    x = next(op for op in _build_operations(payload) if op.id == "x")
     return {
         step.operation_id
         for variant in x.variants
@@ -1541,9 +1541,9 @@ def _x_references(payload: dict) -> set[str]:
 def test_x_plays_x_pi_only_when_calibrated_and_direct_x_pi_is_set(
     has_waveform, direct_x_pi, plays_x_pi
 ):
-    """As in the legacy builders, X plays one ``X_pi`` pulse only when the qubit has a
-    calibrated X(π) pulse and its ``direct_x_pi`` flag is set; otherwise ``X`` calls ``SX``
-    twice and no ``X_pi`` operation is built."""
+    """As in the legacy builders, X plays one ``x_pi`` pulse only when the qubit has a
+    calibrated X(π) pulse and its ``direct_x_pi`` flag is set; otherwise ``x`` calls ``sx``
+    twice and no ``x_pi`` operation is built."""
     payload = {
         "id": "q0",
         "pulse_channels": {"drive": {"pulse_channel": {"id": "ch_q0_drive"}}},
@@ -1553,14 +1553,14 @@ def test_x_plays_x_pi_only_when_calibrated_and_direct_x_pi_is_set(
         payload["pulse_hw_x_pi"] = {"shape": "square", "width": 40e-9, "amp": 0.4}
     if direct_x_pi is not None:
         payload["direct_x_pi"] = direct_x_pi
-    assert ("X_pi" in _x_references(payload)) is plays_x_pi
+    assert ("x_pi" in _x_references(payload)) is plays_x_pi
     operation_ids = {operation.id for operation in _build_operations(payload)}
-    assert ("X_pi" in operation_ids) is plays_x_pi
+    assert ("x_pi" in operation_ids) is plays_x_pi
 
 
 def test_purr_model_direct_x_pi_reaches_x_and_ecr():
-    """From a PuRR model, a qubit with ``direct_x_pi`` set plays ``X_pi`` in ``X`` and in
-    its ECR; a qubit without it calls SX twice in ``X`` and has no ``X_pi``."""
+    """From a PuRR model, a qubit with ``direct_x_pi`` set plays ``x_pi`` in ``x`` and in
+    its ECR; a qubit without it calls sx twice in ``x`` and has no ``x_pi``."""
     hw = get_default_echo_hardware(2, connectivity=[(0, 1)])
     hw.get_qubit(0).direct_x_pi = True
 
@@ -1578,7 +1578,7 @@ def test_purr_model_direct_x_pi_reaches_x_and_ecr():
     q1_operation_ids = {
         o.id for o in next(q for q in data.qubits if q.id == "Q1").operations
     }
-    assert steps("Q0", "X") == ["X_pi"]
-    assert steps("Q0", "ecr_Q1") == ["zx_Q1", "X_pi", "zx_Q1"]
-    assert steps("Q1", "X") == ["SX", "SX"]
-    assert "X_pi" not in q1_operation_ids
+    assert steps("Q0", "x") == ["x_pi"]
+    assert steps("Q0", "ecr_Q1") == ["zx_Q1", "x_pi", "zx_Q1"]
+    assert steps("Q1", "x") == ["sx", "sx"]
+    assert "x_pi" not in q1_operation_ids

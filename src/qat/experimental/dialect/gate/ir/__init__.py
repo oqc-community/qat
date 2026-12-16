@@ -16,15 +16,17 @@ from .ops import (
     CXOp,
     CZOp,
     DeallocateQubitOp,
+    ECROp,
     HOp,
     IdentityOp,
     MeasureOp,
     ResetOp,
     RZOp,
+    SXOp,
     U3Op,
     XOp,
 )
-from .traits import CliffordTrait
+from .traits import CliffordTrait, OperationNameTrait, get_operation_name
 from .types import AlgorithmicQubitType, PhysicalQubitType, QubitType
 
 _ops = [
@@ -35,8 +37,10 @@ _ops = [
     MeasureOp,
     HOp,
     XOp,
+    SXOp,
     CZOp,
     CXOp,
+    ECROp,
     RZOp,
     U3Op,
     ResetOp,
@@ -44,13 +48,16 @@ _ops = [
     BarrierOp,
 ]
 
-_traits = [CliffordTrait]
+# Traits are exported for ops to use, not registered: a dialect registers interfaces.
+_traits = [CliffordTrait, OperationNameTrait]
 
 # QubitType is abstract, so it is exported for type checks but not registered.
 _types = [AlgorithmicQubitType, PhysicalQubitType]
 
-Gate = Dialect("gate", _ops, _types, _traits)
+Gate = Dialect("gate", _ops, _types)
 
 _all_classes = _ops + _traits + _types
 
-__all__ = ["Gate", "QubitType"] + [cls_.__name__ for cls_ in _all_classes]
+__all__ = ["Gate", "QubitType", "get_operation_name"] + [
+    cls_.__name__ for cls_ in _all_classes
+]

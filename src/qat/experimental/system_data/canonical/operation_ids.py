@@ -27,6 +27,25 @@ class OperationId(NamedTuple):
     name: str
     qubit_ids: tuple[str, ...]
 
+    @property
+    def id(self) -> str:
+        """The operation id its owner stores: the name, then each listed qubit's id.
+
+        On a result of :func:`split_operation_id`, it rebuilds the id that was split. The
+        reverse need not hold: with qubits ``q1`` and ``gate_q1``,
+        ``OperationId("custom_gate", ("q1",)).id`` is ``"custom_gate_q1"``, which splits as
+        ``custom`` on ``gate_q1``. With
+        :func:`~qat.experimental.dialect.gate.ir.get_operation_name`, it gives the id for a
+        gate op on given qubits: a ``gate.op.cx`` from ``q1`` to ``q2`` is ``cnot_q2`` on
+        ``q1``.
+
+        >>> OperationId("cnot", ("q2",)).id
+        'cnot_q2'
+        >>> OperationId("x_pi_2", ()).id
+        'x_pi_2'
+        """
+        return "_".join((self.name, *self.qubit_ids))
+
 
 def split_operation_id(operation_id: str, qubit_ids: Collection[str]) -> OperationId:
     """Return an operation's name and the qubits its id lists after it.
@@ -34,7 +53,7 @@ def split_operation_id(operation_id: str, qubit_ids: Collection[str]) -> Operati
     .. code-block:: python
 
         split_operation_id("cnot_q1", {"q0", "q1"})  # OperationId("cnot", ("q1",))
-        split_operation_id("X_pi_2", {"q0", "q1"})  # OperationId("X_pi_2", ())
+        split_operation_id("x_pi_2", {"q0", "q1"})  # OperationId("x_pi_2", ())
         split_operation_id("cnot_q9", {"q0", "q1"})  # OperationId("cnot_q9", ())
         split_operation_id("ecr_q_t", {"t", "q_t"})  # OperationId("ecr", ("q_t",))
 

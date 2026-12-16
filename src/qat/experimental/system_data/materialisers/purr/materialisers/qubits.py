@@ -617,7 +617,7 @@ def _has_x_pi_waveform(qubit_payload: dict[str, Any]) -> bool:
 
 
 def _plays_x_pi(qubit_payload: dict[str, Any]) -> bool:
-    """Return ``True`` when X(π) is played as one ``X_pi`` pulse.
+    """Return ``True`` when X(π) is played as one ``x_pi`` pulse.
 
     As in the legacy builders, that needs a calibrated X(π) pulse and the qubit's
     ``direct_x_pi`` flag, which PuRR defaults to ``False``. Otherwise X(π) is two
@@ -635,10 +635,11 @@ def _build_operations(
 ) -> tuple[OperationData, ...]:
     """Build the canonical operation set for a qubit.
 
-    Single-qubit operations (X_pi_2, Z, X, Y, U, H, SX, SXdg, S, Sdg, T, Tdg,
-    measure, initiate) are always included. ``X_pi`` is included only when the qubit
-    plays X(π) as one calibrated pulse (see :func:`_plays_x_pi`). The ±π variants of
-    ``rx``/``ry`` always call ``X``, which plays one ``X_pi`` or calls ``SX`` twice.
+    Single-qubit operations (``x_pi_2``, ``z``, ``x``, ``y``, ``u3``, ``h``, ``sx``,
+    ``sxdg``, ``s``, ``sdg``, ``t``, ``tdg``, ``measure``, ``initiate``) are always
+    included. ``x_pi`` is included only when the qubit plays X(π) as one calibrated pulse
+    (see :func:`_plays_x_pi`). The ±π variants of ``rx``/``ry`` always call ``x``, which
+    plays one ``x_pi`` or calls ``sx`` twice.
 
     For each coupled target qubit (detected via cross-resonance pulse channels),
     ``zx_<target>`` (with ±π/4 variants), ``ecr_<target>`` and ``cnot_<target>`` are

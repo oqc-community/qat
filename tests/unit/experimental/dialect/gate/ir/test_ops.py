@@ -26,15 +26,19 @@ from qat.experimental.dialect.gate.ir import (
     CXOp,
     CZOp,
     DeallocateQubitOp,
+    ECROp,
     Gate,
     HOp,
     IdentityOp,
     MeasureOp,
+    OperationNameTrait,
     PhysicalQubitType,
     ResetOp,
     RZOp,
+    SXOp,
     U3Op,
     XOp,
+    get_operation_name,
 )
 from qat.experimental.dialect.gate.ir.ops import TwoQubitGate
 
@@ -57,13 +61,15 @@ def _angle(value: float = 0.5):
 GATES = [
     (HOp, 1, 0),
     (XOp, 1, 0),
+    (SXOp, 1, 0),
     (CZOp, 2, 0),
     (CXOp, 2, 0),
+    (ECROp, 2, 0),
     (RZOp, 1, 1),
     (U3Op, 1, 3),
 ]
 GATE_OPS = [op_type for op_type, _, _ in GATES]
-CLIFFORD_OPS = [HOp, XOp, CZOp, CXOp, IdentityOp]
+CLIFFORD_OPS = [HOp, XOp, SXOp, CZOp, CXOp, ECROp, IdentityOp]
 ALLOCATE_OPS = [AllocateQubitOp, AllocateAlgorithmicQubitOp, AllocatePhysicalQubitOp]
 
 
@@ -243,12 +249,14 @@ class TestGates:
             *(a.result for a in angles),
         ]
 
-    def test_directional_gate_is_a_two_qubit_gate(self):
-        assert issubclass(CXOp, TwoQubitGate)
+    @pytest.mark.parametrize("op_type", [CXOp, ECROp])
+    def test_directional_gate_is_a_two_qubit_gate(self, op_type):
+        assert issubclass(op_type, TwoQubitGate)
 
-    def test_directional_gate_names_its_qubits_by_role(self):
+    @pytest.mark.parametrize("op_type", [CXOp, ECROp])
+    def test_directional_gate_names_its_qubits_by_role(self, op_type):
         control, target = _qubit(PHYS), _qubit(PHYS_1)
-        op = CXOp(control, target)
+        op = op_type(control, target)
         assert op.qubit_control is control is op.qubit_0
         assert op.qubit_target is target is op.qubit_1
         assert op.result_qubit_control is op.result_qubit_0
@@ -420,6 +428,57 @@ class TestTraits:
     @pytest.mark.parametrize("op_type", ALL_OPS)
     def test_no_op_is_pure_or_commutative(self, op_type, trait):
         assert not op_type.has_trait(trait)
+
+
+# The system-data operation that implements each op, from design note §3.7.
+OPERATION_NAMES = {
+    AllocatePhysicalQubitOp: "initiate",
+    MeasureOp: "measure",
+    HOp: "h",
+    XOp: "x",
+    SXOp: "sx",
+    CZOp: "cz",
+    CXOp: "cnot",
+    ECROp: "ecr",
+    RZOp: "rz",
+    U3Op: "u3",
+    ResetOp: "reset",
+    IdentityOp: "id",
+}
+# Ops with no operation of their own. A new op must be added here or to OPERATION_NAMES.
+UNNAMED_OPS = [AllocateQubitOp, AllocateAlgorithmicQubitOp, DeallocateQubitOp, BarrierOp]
+
+
+class TestOperationNames:
+    @pytest.mark.parametrize("op_type, operation_name", OPERATION_NAMES.items())
+    def test_op_names_its_operation(self, op_type, operation_name):
+        assert get_operation_name(op_type) == operation_name
+
+    def test_every_op_is_named_or_listed_as_unnamed(self):
+        """Fails when a gate op is added without an operation name."""
+        assert set(Gate.operations) == set(OPERATION_NAMES) | set(UNNAMED_OPS)
+        assert set(OPERATION_NAMES).isdisjoint(UNNAMED_OPS)
+
+    @pytest.mark.parametrize("op_type", UNNAMED_OPS)
+    def test_unnamed_ops_have_no_operation_name(self, op_type):
+        assert not op_type.has_trait(OperationNameTrait)
+        assert get_operation_name(op_type) is None
+
+    @pytest.mark.parametrize(
+        "op, operation_name",
+        [
+            (lambda: CXOp(_qubit(PHYS), _qubit(PHYS_1)), "cnot"),
+            (lambda: CZOp(_qubit(PHYS), _qubit(PHYS_1)), "cz"),
+            (lambda: BarrierOp([_qubit()]), None),
+        ],
+    )
+    def test_reads_the_name_from_an_op_instance(self, op, operation_name):
+        assert get_operation_name(op()) == operation_name
+
+    def test_named_op_keeps_its_clifford_trait(self):
+        """Adding the name trait must not replace the traits a base class gives."""
+        assert IdentityOp.has_trait(CliffordTrait)
+        assert ECROp.has_trait(CliffordTrait)
 
 
 class TestDeadCodeElimination:

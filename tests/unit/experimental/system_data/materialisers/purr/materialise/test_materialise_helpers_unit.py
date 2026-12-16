@@ -623,20 +623,20 @@ def test_materialise_warns_about_an_unsynced_native_override(monkeypatch, caplog
     """PuRR materialisation does not run full validation, so it runs the sync check
     itself."""
     unsynced_x = OperationData(
-        id="X",
+        id="x",
         kind="native",
         interface="public",
         variants=(
             OperationVariantData(
-                operation_steps=(OperationReferenceStepData(operation_id="X_pi"),)
+                operation_steps=(OperationReferenceStepData(operation_id="x_pi"),)
             ),
         ),
     )
     with caplog.at_level("WARNING"):
         model = _materialise_one_qubit(monkeypatch, extra_operations=(unsynced_x,))
     (qubit,) = model.qubits
-    assert [message for message in _qubit_sync_warnings(caplog) if "'X'" in message] == [
-        f"Native gate 'X' on qubit {qubit.id}: variant 0 does not {side} with a qubit "
+    assert [message for message in _qubit_sync_warnings(caplog) if "'x'" in message] == [
+        f"Native gate 'x' on qubit {qubit.id}: variant 0 does not {side} with a qubit "
         f"sync on qubits ['{qubit.id}']."
         for side in ("start", "end")
     ]

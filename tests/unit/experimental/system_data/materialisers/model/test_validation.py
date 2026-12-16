@@ -871,11 +871,11 @@ def test_validation_error_carries_details():
 # ── Native gate qubit syncs ───────────────────────────────────────────────────
 
 _OWNER_SYNC = QubitSyncOperationStepData(qubit_ids=frozenset({"q0"}))
-_PLAY = OperationReferenceStepData(operation_id="X_pi")
+_PLAY = OperationReferenceStepData(operation_id="x_pi")
 
 
 def _with_q0_operation(
-    *steps, kind: str = "native", op_id: str = "X"
+    *steps, kind: str = "native", op_id: str = "x"
 ) -> CanonicalSystemData:
     """Minimal model with qubits q0 and q1, where q0 owns one operation of ``steps``."""
     operation = OperationData(
@@ -939,7 +939,7 @@ def test_gate_without_a_qubit_sync_is_flagged(caplog, steps, side, kind):
     with caplog.at_level("WARNING"):
         validate(_with_q0_operation(*steps, kind=kind))
     assert _sync_warnings(caplog) == [
-        f"{kind.capitalize()} gate 'X' on qubit q0: variant 0 does not {side} with a "
+        f"{kind.capitalize()} gate 'x' on qubit q0: variant 0 does not {side} with a "
         "qubit sync on qubits ['q0']."
     ]
 

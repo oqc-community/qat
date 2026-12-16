@@ -371,7 +371,7 @@ class OperationBinaryExprData:
     Supported operators: ``add``, ``sub``, ``mul``, and ``div``. This is a pure data
     structure with no string evaluation, so there is no injection risk.
 
-    Examples — U gate angle arguments::
+    Examples — ``u3`` gate angle arguments::
 
         OperationBinaryExprData(                             # lamb + pi
             op="add",
@@ -736,8 +736,8 @@ class OperationData:
     operations.
 
     :ivar id: Operation identifier.
-    :ivar kind: The kind of the operation: ``"gate"``, such as ``H``; ``"native"``, such
-        as ``SX`` or ``measure``; ``"primitive"``, such as ``X_pi_2``; or
+    :ivar kind: The kind of the operation: ``"gate"``, such as ``h``; ``"native"``, such
+        as ``sx`` or ``measure``; ``"primitive"``, such as ``x_pi_2``; or
         ``"composite"``, which no default operation uses yet.
     :ivar interface: Visibility classification.
     :ivar parameters: Operation parameter signature.
