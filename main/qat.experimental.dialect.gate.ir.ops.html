@@ -6,7 +6,7 @@
   <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>qat.experimental.dialect.gate.ir.ops module &mdash; qat-compiler 3.0.0.post481.dev20261215112542 documentation</title>
+  <title>qat.experimental.dialect.gate.ir.ops module &mdash; qat-compiler 3.0.0.post482.dev20261216110003 documentation</title>
       <link rel="stylesheet" type="text/css" href="_static/pygments.css?v=bb4b49ea" />
       <link rel="stylesheet" type="text/css" href="_static/css/theme.css?v=9edc463e" />
       <link rel="stylesheet" type="text/css" href="_static/graphviz.css?v=4ae1632d" />
@@ -734,6 +734,9 @@ a run-time parameter as well as a constant.</p>
 <p>Every op that takes a qubit consumes it, so a qubit value should be used once. Op
 verifiers check this only within one op: a two-qubit gate or a barrier rejects the same
 qubit twice. Checking it across a whole program is left to a verification pass.</p>
+<p>Each op a device implements names the system-data operation that does it with
+<code class="xref py py-class docutils literal notranslate"><span class="pre">OperationNameTrait</span></code>: <code class="docutils literal notranslate"><span class="pre">gate.op.cx</span></code> is <code class="docutils literal notranslate"><span class="pre">cnot</span></code>. Ops with no operation of their own,
+such as a barrier, have none.</p>
 <p>Gate ops are not <code class="docutils literal notranslate"><span class="pre">Pure</span></code>. They change the state of a qubit, and dead-code elimination would
 otherwise delete a gate whose result is unused.</p>
 <dl class="py class">
@@ -1355,6 +1358,92 @@ by role.</p>
 </dd></dl>
 
 <dl class="py class">
+<dt class="sig sig-object py" id="qat.experimental.dialect.gate.ir.ops.ECROp">
+<em class="property"><span class="k"><span class="pre">class</span></span><span class="w"> </span></em><span class="sig-name descname"><span class="pre">ECROp</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">control</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">target</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#qat.experimental.dialect.gate.ir.ops.ECROp" title="Link to this definition"></a></dt>
+<dd><p>Bases: <a class="reference internal" href="#qat.experimental.dialect.gate.ir.ops.ECROp" title="qat.experimental.dialect.gate.ir.ops.ECROp"><code class="xref py py-class docutils literal notranslate"><span class="pre">ECROp</span></code></a>, <a class="reference internal" href="#qat.experimental.dialect.gate.ir.ops.CliffordDirectionalTwoQubitGate" title="qat.experimental.dialect.gate.ir.ops.CliffordDirectionalTwoQubitGate"><code class="xref py py-class docutils literal notranslate"><span class="pre">CliffordDirectionalTwoQubitGate</span></code></a>, <a class="reference internal" href="#qat.experimental.dialect.gate.ir.ops.DirectionalTwoQubitGate" title="qat.experimental.dialect.gate.ir.ops.DirectionalTwoQubitGate"><code class="xref py py-class docutils literal notranslate"><span class="pre">DirectionalTwoQubitGate</span></code></a>, <a class="reference internal" href="#qat.experimental.dialect.gate.ir.ops.TwoQubitGate" title="qat.experimental.dialect.gate.ir.ops.TwoQubitGate"><code class="xref py py-class docutils literal notranslate"><span class="pre">TwoQubitGate</span></code></a>, <code class="xref py py-class docutils literal notranslate"><span class="pre">IRDLOperation</span></code>, <code class="xref py py-class docutils literal notranslate"><span class="pre">Operation</span></code>, <code class="xref py py-class docutils literal notranslate"><span class="pre">_IRNode</span></code>, <code class="xref py py-class docutils literal notranslate"><span class="pre">ABC</span></code>, <code class="xref py py-class docutils literal notranslate"><span class="pre">object</span></code></p>
+<p>The echoed cross-resonance gate.</p>
+<p>It is not symmetric: the first qubit is the control, the second the target.</p>
+<p>Builds the gate. Each result has the type of its qubit.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><span class="target" id="qat.experimental.dialect.gate.ir.ops.ECROp.params.control"></span><strong>control</strong><a class="paramlink headerlink reference internal" href="#qat.experimental.dialect.gate.ir.ops.ECROp.params.control">¶</a> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">SSAValue</span></code> | <code class="xref py py-class docutils literal notranslate"><span class="pre">Operation</span></code></span>) – The control qubit.</p></li>
+<li><p><span class="target" id="qat.experimental.dialect.gate.ir.ops.ECROp.params.target"></span><strong>target</strong><a class="paramlink headerlink reference internal" href="#qat.experimental.dialect.gate.ir.ops.ECROp.params.target">¶</a> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">SSAValue</span></code> | <code class="xref py py-class docutils literal notranslate"><span class="pre">Operation</span></code></span>) – The target qubit.</p></li>
+</ul>
+</dd>
+</dl>
+<dl class="py attribute">
+<dt class="sig sig-object py" id="qat.experimental.dialect.gate.ir.ops.ECROp.attributes">
+<span class="sig-name descname"><span class="pre">attributes</span></span><em class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="pre">dict[str,</span> <span class="pre">Attribute]</span></em><a class="headerlink" href="#qat.experimental.dialect.gate.ir.ops.ECROp.attributes" title="Link to this definition"></a></dt>
+<dd><p>The attributes attached to the operation.</p>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="qat.experimental.dialect.gate.ir.ops.ECROp.get_irdl_definition">
+<em class="property"><span class="k"><span class="pre">classmethod</span></span><span class="w"> </span></em><span class="sig-name descname"><span class="pre">get_irdl_definition</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#qat.experimental.dialect.gate.ir.ops.ECROp.get_irdl_definition" title="Link to this definition"></a></dt>
+<dd><p>Get the IRDL operation definition.</p>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="qat.experimental.dialect.gate.ir.ops.ECROp.location">
+<span class="sig-name descname"><span class="pre">location</span></span><em class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="pre">LocationAttr</span></em><a class="headerlink" href="#qat.experimental.dialect.gate.ir.ops.ECROp.location" title="Link to this definition"></a></dt>
+<dd><p>The source location attached to this operation.</p>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="qat.experimental.dialect.gate.ir.ops.ECROp.name">
+<span class="sig-name descname"><span class="pre">name</span></span><em class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="pre">ClassVar[str]</span></em><em class="property"><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="pre">'gate.op.ecr'</span></em><a class="headerlink" href="#qat.experimental.dialect.gate.ir.ops.ECROp.name" title="Link to this definition"></a></dt>
+<dd><p>The operation name. Should be a static member of the class</p>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="qat.experimental.dialect.gate.ir.ops.ECROp.properties">
+<span class="sig-name descname"><span class="pre">properties</span></span><em class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="pre">dict[str,</span> <span class="pre">Attribute]</span></em><a class="headerlink" href="#qat.experimental.dialect.gate.ir.ops.ECROp.properties" title="Link to this definition"></a></dt>
+<dd><p>The properties attached to the operation.
+Properties are inherent to the definition of an operation’s semantics, and
+thus cannot be discarded by transformations.</p>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="qat.experimental.dialect.gate.ir.ops.ECROp.qubit_0">
+<span class="sig-name descname"><span class="pre">qubit_0</span></span><a class="headerlink" href="#qat.experimental.dialect.gate.ir.ops.ECROp.qubit_0" title="Link to this definition"></a></dt>
+<dd><p>Access a non-variadic construct which appears before any variadic arguments.</p>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="qat.experimental.dialect.gate.ir.ops.ECROp.qubit_1">
+<span class="sig-name descname"><span class="pre">qubit_1</span></span><a class="headerlink" href="#qat.experimental.dialect.gate.ir.ops.ECROp.qubit_1" title="Link to this definition"></a></dt>
+<dd><p>Access a non-variadic construct which appears before any variadic arguments.</p>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="qat.experimental.dialect.gate.ir.ops.ECROp.result_qubit_0">
+<span class="sig-name descname"><span class="pre">result_qubit_0</span></span><a class="headerlink" href="#qat.experimental.dialect.gate.ir.ops.ECROp.result_qubit_0" title="Link to this definition"></a></dt>
+<dd><p>Access a non-variadic construct which appears before any variadic arguments.</p>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="qat.experimental.dialect.gate.ir.ops.ECROp.result_qubit_1">
+<span class="sig-name descname"><span class="pre">result_qubit_1</span></span><a class="headerlink" href="#qat.experimental.dialect.gate.ir.ops.ECROp.result_qubit_1" title="Link to this definition"></a></dt>
+<dd><p>Access a non-variadic construct which appears before any variadic arguments.</p>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="qat.experimental.dialect.gate.ir.ops.ECROp.traits">
+<span class="sig-name descname"><span class="pre">traits</span></span><em class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="pre">ClassVar[OpTraits]</span></em><em class="property"><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="pre">&lt;xdsl.ir.core.OpTraits</span> <span class="pre">object&gt;</span></em><a class="headerlink" href="#qat.experimental.dialect.gate.ir.ops.ECROp.traits" title="Link to this definition"></a></dt>
+<dd><p>Traits attached to an operation definition.
+This is a static field, and is made empty by default by PyRDL if not set
+by the operation definition.</p>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="qat.experimental.dialect.gate.ir.ops.ECROp.verify_">
+<span class="sig-name descname"><span class="pre">verify_</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#qat.experimental.dialect.gate.ir.ops.ECROp.verify_" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+</dd></dl>
+
+<dl class="py class">
 <dt class="sig sig-object py" id="qat.experimental.dialect.gate.ir.ops.HOp">
 <em class="property"><span class="k"><span class="pre">class</span></span><span class="w"> </span></em><span class="sig-name descname"><span class="pre">HOp</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">qubit</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#qat.experimental.dialect.gate.ir.ops.HOp" title="Link to this definition"></a></dt>
 <dd><p>Bases: <a class="reference internal" href="#qat.experimental.dialect.gate.ir.ops.HOp" title="qat.experimental.dialect.gate.ir.ops.HOp"><code class="xref py py-class docutils literal notranslate"><span class="pre">HOp</span></code></a>, <a class="reference internal" href="#qat.experimental.dialect.gate.ir.ops.CliffordOneQubitGate" title="qat.experimental.dialect.gate.ir.ops.CliffordOneQubitGate"><code class="xref py py-class docutils literal notranslate"><span class="pre">CliffordOneQubitGate</span></code></a>, <a class="reference internal" href="#qat.experimental.dialect.gate.ir.ops.OneQubitGate" title="qat.experimental.dialect.gate.ir.ops.OneQubitGate"><code class="xref py py-class docutils literal notranslate"><span class="pre">OneQubitGate</span></code></a>, <code class="xref py py-class docutils literal notranslate"><span class="pre">IRDLOperation</span></code>, <code class="xref py py-class docutils literal notranslate"><span class="pre">Operation</span></code>, <code class="xref py py-class docutils literal notranslate"><span class="pre">_IRNode</span></code>, <code class="xref py py-class docutils literal notranslate"><span class="pre">ABC</span></code>, <code class="xref py py-class docutils literal notranslate"><span class="pre">object</span></code></p>
@@ -1795,6 +1884,75 @@ by the operation definition.</p>
 <dl class="py method">
 <dt class="sig sig-object py" id="qat.experimental.dialect.gate.ir.ops.ResetOp.verify_">
 <span class="sig-name descname"><span class="pre">verify_</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#qat.experimental.dialect.gate.ir.ops.ResetOp.verify_" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+</dd></dl>
+
+<dl class="py class">
+<dt class="sig sig-object py" id="qat.experimental.dialect.gate.ir.ops.SXOp">
+<em class="property"><span class="k"><span class="pre">class</span></span><span class="w"> </span></em><span class="sig-name descname"><span class="pre">SXOp</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">qubit</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#qat.experimental.dialect.gate.ir.ops.SXOp" title="Link to this definition"></a></dt>
+<dd><p>Bases: <a class="reference internal" href="#qat.experimental.dialect.gate.ir.ops.SXOp" title="qat.experimental.dialect.gate.ir.ops.SXOp"><code class="xref py py-class docutils literal notranslate"><span class="pre">SXOp</span></code></a>, <a class="reference internal" href="#qat.experimental.dialect.gate.ir.ops.CliffordOneQubitGate" title="qat.experimental.dialect.gate.ir.ops.CliffordOneQubitGate"><code class="xref py py-class docutils literal notranslate"><span class="pre">CliffordOneQubitGate</span></code></a>, <a class="reference internal" href="#qat.experimental.dialect.gate.ir.ops.OneQubitGate" title="qat.experimental.dialect.gate.ir.ops.OneQubitGate"><code class="xref py py-class docutils literal notranslate"><span class="pre">OneQubitGate</span></code></a>, <code class="xref py py-class docutils literal notranslate"><span class="pre">IRDLOperation</span></code>, <code class="xref py py-class docutils literal notranslate"><span class="pre">Operation</span></code>, <code class="xref py py-class docutils literal notranslate"><span class="pre">_IRNode</span></code>, <code class="xref py py-class docutils literal notranslate"><span class="pre">ABC</span></code>, <code class="xref py py-class docutils literal notranslate"><span class="pre">object</span></code></p>
+<p>The square root of the Pauli-X gate, √X.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="target" id="qat.experimental.dialect.gate.ir.ops.SXOp.params.qubit"></span><strong>qubit</strong><a class="paramlink headerlink reference internal" href="#qat.experimental.dialect.gate.ir.ops.SXOp.params.qubit">¶</a> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">SSAValue</span></code> | <code class="xref py py-class docutils literal notranslate"><span class="pre">Operation</span></code></span>) – The qubit to act on. The result has the same type.</p>
+</dd>
+</dl>
+<dl class="py attribute">
+<dt class="sig sig-object py" id="qat.experimental.dialect.gate.ir.ops.SXOp.attributes">
+<span class="sig-name descname"><span class="pre">attributes</span></span><em class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="pre">dict[str,</span> <span class="pre">Attribute]</span></em><a class="headerlink" href="#qat.experimental.dialect.gate.ir.ops.SXOp.attributes" title="Link to this definition"></a></dt>
+<dd><p>The attributes attached to the operation.</p>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="qat.experimental.dialect.gate.ir.ops.SXOp.get_irdl_definition">
+<em class="property"><span class="k"><span class="pre">classmethod</span></span><span class="w"> </span></em><span class="sig-name descname"><span class="pre">get_irdl_definition</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#qat.experimental.dialect.gate.ir.ops.SXOp.get_irdl_definition" title="Link to this definition"></a></dt>
+<dd><p>Get the IRDL operation definition.</p>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="qat.experimental.dialect.gate.ir.ops.SXOp.location">
+<span class="sig-name descname"><span class="pre">location</span></span><em class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="pre">LocationAttr</span></em><a class="headerlink" href="#qat.experimental.dialect.gate.ir.ops.SXOp.location" title="Link to this definition"></a></dt>
+<dd><p>The source location attached to this operation.</p>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="qat.experimental.dialect.gate.ir.ops.SXOp.name">
+<span class="sig-name descname"><span class="pre">name</span></span><em class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="pre">ClassVar[str]</span></em><em class="property"><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="pre">'gate.op.sx'</span></em><a class="headerlink" href="#qat.experimental.dialect.gate.ir.ops.SXOp.name" title="Link to this definition"></a></dt>
+<dd><p>The operation name. Should be a static member of the class</p>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="qat.experimental.dialect.gate.ir.ops.SXOp.properties">
+<span class="sig-name descname"><span class="pre">properties</span></span><em class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="pre">dict[str,</span> <span class="pre">Attribute]</span></em><a class="headerlink" href="#qat.experimental.dialect.gate.ir.ops.SXOp.properties" title="Link to this definition"></a></dt>
+<dd><p>The properties attached to the operation.
+Properties are inherent to the definition of an operation’s semantics, and
+thus cannot be discarded by transformations.</p>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="qat.experimental.dialect.gate.ir.ops.SXOp.qubit">
+<span class="sig-name descname"><span class="pre">qubit</span></span><a class="headerlink" href="#qat.experimental.dialect.gate.ir.ops.SXOp.qubit" title="Link to this definition"></a></dt>
+<dd><p>Access a non-variadic construct which appears before any variadic arguments.</p>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="qat.experimental.dialect.gate.ir.ops.SXOp.result">
+<span class="sig-name descname"><span class="pre">result</span></span><a class="headerlink" href="#qat.experimental.dialect.gate.ir.ops.SXOp.result" title="Link to this definition"></a></dt>
+<dd><p>Access a non-variadic construct which appears before any variadic arguments.</p>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="qat.experimental.dialect.gate.ir.ops.SXOp.traits">
+<span class="sig-name descname"><span class="pre">traits</span></span><em class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="pre">ClassVar[OpTraits]</span></em><em class="property"><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="pre">&lt;xdsl.ir.core.OpTraits</span> <span class="pre">object&gt;</span></em><a class="headerlink" href="#qat.experimental.dialect.gate.ir.ops.SXOp.traits" title="Link to this definition"></a></dt>
+<dd><p>Traits attached to an operation definition.
+This is a static field, and is made empty by default by PyRDL if not set
+by the operation definition.</p>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="qat.experimental.dialect.gate.ir.ops.SXOp.verify_">
+<span class="sig-name descname"><span class="pre">verify_</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#qat.experimental.dialect.gate.ir.ops.SXOp.verify_" title="Link to this definition"></a></dt>
 <dd></dd></dl>
 
 </dd></dl>

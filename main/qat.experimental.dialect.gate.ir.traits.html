@@ -6,7 +6,7 @@
   <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>qat.experimental.dialect.gate.ir.traits module &mdash; qat-compiler 3.0.0.post481.dev20261215112542 documentation</title>
+  <title>qat.experimental.dialect.gate.ir.traits module &mdash; qat-compiler 3.0.0.post482.dev20261216110003 documentation</title>
       <link rel="stylesheet" type="text/css" href="_static/pygments.css?v=bb4b49ea" />
       <link rel="stylesheet" type="text/css" href="_static/css/theme.css?v=9edc463e" />
       <link rel="stylesheet" type="text/css" href="_static/graphviz.css?v=4ae1632d" />
@@ -732,6 +732,51 @@
 <dd><p>Bases: <code class="xref py py-class docutils literal notranslate"><span class="pre">OpTrait</span></code></p>
 <p>A trait that signifies every instance of the operation is a Clifford gate.</p>
 <p>Passes use it to ask whether a gate is Clifford without listing gates.</p>
+</dd></dl>
+
+<dl class="py class">
+<dt class="sig sig-object py" id="qat.experimental.dialect.gate.ir.traits.OperationNameTrait">
+<em class="property"><span class="k"><span class="pre">class</span></span><span class="w"> </span></em><span class="sig-name descname"><span class="pre">OperationNameTrait</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">name</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#qat.experimental.dialect.gate.ir.traits.OperationNameTrait" title="Link to this definition"></a></dt>
+<dd><p>Bases: <code class="xref py py-class docutils literal notranslate"><span class="pre">OpTrait</span></code></p>
+<p>Names the system-data operation that implements every instance of the operation.</p>
+<p>The name has no qubit suffix: <code class="docutils literal notranslate"><span class="pre">gate.op.cx</span></code> is implemented by <code class="docutils literal notranslate"><span class="pre">cnot</span></code>, which the
+control qubit stores as <code class="docutils literal notranslate"><span class="pre">cnot_&lt;target&gt;</span></code>. Read it with <a class="reference internal" href="#qat.experimental.dialect.gate.ir.traits.get_operation_name" title="qat.experimental.dialect.gate.ir.traits.get_operation_name"><code class="xref py py-func docutils literal notranslate"><span class="pre">get_operation_name()</span></code></a>.
+An op without this trait has no operation of its own, such as a barrier.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Variables<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>name</strong> – The operation’s name, for example <code class="docutils literal notranslate"><span class="pre">&quot;cnot&quot;</span></code>.</p>
+</dd>
+</dl>
+<dl class="py attribute">
+<dt class="sig sig-object py" id="qat.experimental.dialect.gate.ir.traits.OperationNameTrait.name">
+<span class="sig-name descname"><span class="pre">name</span></span><em class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><code class="xref py py-class docutils literal notranslate"><span class="pre">str</span></code></em><a class="headerlink" href="#qat.experimental.dialect.gate.ir.traits.OperationNameTrait.name" title="Link to this definition"></a></dt>
+<dd></dd></dl>
+
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="qat.experimental.dialect.gate.ir.traits.get_operation_name">
+<span class="sig-name descname"><span class="pre">get_operation_name</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">op</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#qat.experimental.dialect.gate.ir.traits.get_operation_name" title="Link to this definition"></a></dt>
+<dd><p>Return the name of the system-data operation that implements an op.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">get_operation_name</span><span class="p">(</span><span class="n">CXOp</span><span class="p">)</span>  <span class="c1"># &quot;cnot&quot;</span>
+<span class="n">get_operation_name</span><span class="p">(</span><span class="n">BarrierOp</span><span class="p">)</span>  <span class="c1"># None</span>
+</pre></div>
+</div>
+<p>To get the full operation id a qubit stores, construct an
+<a class="reference internal" href="qat.experimental.system_data.canonical.operation_ids.html#qat.experimental.system_data.canonical.operation_ids.OperationId" title="qat.experimental.system_data.canonical.operation_ids.OperationId"><code class="xref py py-class docutils literal notranslate"><span class="pre">OperationId</span></code></a> from the name
+and the other qubits’ ids.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="target" id="qat.experimental.dialect.gate.ir.traits.get_operation_name.params.op"></span><strong>op</strong><a class="paramlink headerlink reference internal" href="#qat.experimental.dialect.gate.ir.traits.get_operation_name.params.op">¶</a> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">Operation</span></code> | <code class="xref py py-class docutils literal notranslate"><span class="pre">type</span></code>[<code class="xref py py-class docutils literal notranslate"><span class="pre">Operation</span></code>]</span>) – The op, or its class.</p>
+</dd>
+<dt class="field-even">Return type<span class="colon">:</span></dt>
+<dd class="field-even"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">str</span></code> | <code class="xref py py-obj docutils literal notranslate"><span class="pre">None</span></code></span></p>
+</dd>
+<dt class="field-odd">Returns<span class="colon">:</span></dt>
+<dd class="field-odd"><p>The operation’s name, or <code class="docutils literal notranslate"><span class="pre">None</span></code> if the op has no
+<a class="reference internal" href="#qat.experimental.dialect.gate.ir.traits.OperationNameTrait" title="qat.experimental.dialect.gate.ir.traits.OperationNameTrait"><code class="xref py py-class docutils literal notranslate"><span class="pre">OperationNameTrait</span></code></a>.</p>
+</dd>
+</dl>
 </dd></dl>
 
 </section>

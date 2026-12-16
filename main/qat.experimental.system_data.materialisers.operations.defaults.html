@@ -6,7 +6,7 @@
   <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>qat.experimental.system_data.materialisers.operations.defaults module &mdash; qat-compiler 3.0.0.post481.dev20261215112542 documentation</title>
+  <title>qat.experimental.system_data.materialisers.operations.defaults module &mdash; qat-compiler 3.0.0.post482.dev20261216110003 documentation</title>
       <link rel="stylesheet" type="text/css" href="_static/pygments.css?v=bb4b49ea" />
       <link rel="stylesheet" type="text/css" href="_static/css/theme.css?v=9edc463e" />
       <link rel="stylesheet" type="text/css" href="_static/graphviz.css?v=4ae1632d" />
@@ -729,8 +729,13 @@
 <p>Default operation construction functions for standard superconducting-qubit gate sets.</p>
 <p>This module provides functions that construct canonical
 <a class="reference internal" href="qat.experimental.system_data.canonical.schema.html#qat.experimental.system_data.canonical.schema.OperationData" title="qat.experimental.system_data.canonical.schema.OperationData"><code class="xref py py-class docutils literal notranslate"><span class="pre">OperationData</span></code></a> instances for
-the standard single-qubit gate set (X_pi_2, X_pi, Z, X, U, measure) and multi-qubit
-gates (CNOT via ECR decomposition).</p>
+the standard single-qubit gate set (<code class="docutils literal notranslate"><span class="pre">x_pi_2</span></code>, <code class="docutils literal notranslate"><span class="pre">x_pi</span></code>, <code class="docutils literal notranslate"><span class="pre">z</span></code>, <code class="docutils literal notranslate"><span class="pre">x</span></code>, <code class="docutils literal notranslate"><span class="pre">u3</span></code>, <code class="docutils literal notranslate"><span class="pre">measure</span></code>)
+and multi-qubit gates (<code class="docutils literal notranslate"><span class="pre">cnot</span></code> via <code class="docutils literal notranslate"><span class="pre">ecr</span></code>).</p>
+<p>Gate and X(π) primitive ids are lower case, apart from a qubit suffix. They were renamed
+in 2026, a breaking change: <code class="docutils literal notranslate"><span class="pre">X</span></code>, <code class="docutils literal notranslate"><span class="pre">Y</span></code>, <code class="docutils literal notranslate"><span class="pre">Z</span></code>, <code class="docutils literal notranslate"><span class="pre">H</span></code>, <code class="docutils literal notranslate"><span class="pre">U</span></code>, <code class="docutils literal notranslate"><span class="pre">SX</span></code>, <code class="docutils literal notranslate"><span class="pre">SXdg</span></code>, <code class="docutils literal notranslate"><span class="pre">S</span></code>,
+<code class="docutils literal notranslate"><span class="pre">Sdg</span></code>, <code class="docutils literal notranslate"><span class="pre">T</span></code>, <code class="docutils literal notranslate"><span class="pre">Tdg</span></code>, <code class="docutils literal notranslate"><span class="pre">X_pi</span></code> and <code class="docutils literal notranslate"><span class="pre">X_pi_2</span></code> became <code class="docutils literal notranslate"><span class="pre">x</span></code>, <code class="docutils literal notranslate"><span class="pre">y</span></code>, <code class="docutils literal notranslate"><span class="pre">z</span></code>, <code class="docutils literal notranslate"><span class="pre">h</span></code>, <code class="docutils literal notranslate"><span class="pre">u3</span></code>,
+<code class="docutils literal notranslate"><span class="pre">sx</span></code>, <code class="docutils literal notranslate"><span class="pre">sxdg</span></code>, <code class="docutils literal notranslate"><span class="pre">s</span></code>, <code class="docutils literal notranslate"><span class="pre">sdg</span></code>, <code class="docutils literal notranslate"><span class="pre">t</span></code>, <code class="docutils literal notranslate"><span class="pre">tdg</span></code>, <code class="docutils literal notranslate"><span class="pre">x_pi</span></code> and <code class="docutils literal notranslate"><span class="pre">x_pi_2</span></code>, and the
+<code class="docutils literal notranslate"><span class="pre">cx_&lt;target&gt;</span></code> placeholder was removed: <code class="docutils literal notranslate"><span class="pre">cnot_&lt;target&gt;</span></code> is the CNOT.</p>
 <p>These factories are designed for use by materialiser plugins such as the PuRR
 materialiser, but are not tied to any specific source format.</p>
 <section id="levels">
@@ -738,14 +743,14 @@ materialiser, but are not tied to any specific source format.</p>
 <p>Each default operation has a <code class="docutils literal notranslate"><span class="pre">kind</span></code> of <code class="docutils literal notranslate"><span class="pre">&quot;native&quot;</span></code>, <code class="docutils literal notranslate"><span class="pre">&quot;gate&quot;</span></code> or <code class="docutils literal notranslate"><span class="pre">&quot;primitive&quot;</span></code>;
 none is <code class="docutils literal notranslate"><span class="pre">&quot;composite&quot;</span></code>.</p>
 <ul class="simple">
-<li><p><strong>native:</strong> <code class="docutils literal notranslate"><span class="pre">SX</span></code>, <code class="docutils literal notranslate"><span class="pre">ecr_&lt;t&gt;</span></code>, <code class="docutils literal notranslate"><span class="pre">rz</span></code>, <code class="docutils literal notranslate"><span class="pre">measure</span></code>, <code class="docutils literal notranslate"><span class="pre">reset</span></code>, <code class="docutils literal notranslate"><span class="pre">delay</span></code>, <code class="docutils literal notranslate"><span class="pre">id</span></code>
-and <code class="docutils literal notranslate"><span class="pre">initiate</span></code>, and <code class="docutils literal notranslate"><span class="pre">X</span></code> when the qubit plays X(π) as one <code class="docutils literal notranslate"><span class="pre">X_pi</span></code>. They play
+<li><p><strong>native:</strong> <code class="docutils literal notranslate"><span class="pre">sx</span></code>, <code class="docutils literal notranslate"><span class="pre">ecr_&lt;t&gt;</span></code>, <code class="docutils literal notranslate"><span class="pre">rz</span></code>, <code class="docutils literal notranslate"><span class="pre">measure</span></code>, <code class="docutils literal notranslate"><span class="pre">reset</span></code>, <code class="docutils literal notranslate"><span class="pre">delay</span></code>, <code class="docutils literal notranslate"><span class="pre">id</span></code>
+and <code class="docutils literal notranslate"><span class="pre">initiate</span></code>, and <code class="docutils literal notranslate"><span class="pre">x</span></code> when the qubit plays X(π) as one <code class="docutils literal notranslate"><span class="pre">x_pi</span></code>. They play
 pulses or call primitives only, and each starts and ends with a qubit sync on all
 its qubits: the owner, and the target for <code class="docutils literal notranslate"><span class="pre">ecr_&lt;t&gt;</span></code>.</p></li>
-<li><p><strong>primitive:</strong> <code class="docutils literal notranslate"><span class="pre">X_pi_2</span></code>, <code class="docutils literal notranslate"><span class="pre">X_pi</span></code>, <code class="docutils literal notranslate"><span class="pre">zx_&lt;t&gt;</span></code> on the control, the tones it plays
+<li><p><strong>primitive:</strong> <code class="docutils literal notranslate"><span class="pre">x_pi_2</span></code>, <code class="docutils literal notranslate"><span class="pre">x_pi</span></code>, <code class="docutils literal notranslate"><span class="pre">zx_&lt;t&gt;</span></code> on the control, the tones it plays
 (<code class="docutils literal notranslate"><span class="pre">zx_pi_4_tones_&lt;control&gt;</span></code>, on the target) and the reset methods.</p></li>
-<li><p><strong>gate:</strong> every other operation, <code class="docutils literal notranslate"><span class="pre">rx</span></code>, <code class="docutils literal notranslate"><span class="pre">ry</span></code> and <code class="docutils literal notranslate"><span class="pre">U</span></code> included, and <code class="docutils literal notranslate"><span class="pre">X</span></code> as
-<code class="docutils literal notranslate"><span class="pre">SX</span></code> twice when the qubit does not play X(π) as one <code class="docutils literal notranslate"><span class="pre">X_pi</span></code>. They call gates only, so
+<li><p><strong>gate:</strong> every other operation, <code class="docutils literal notranslate"><span class="pre">rx</span></code>, <code class="docutils literal notranslate"><span class="pre">ry</span></code> and <code class="docutils literal notranslate"><span class="pre">u3</span></code> included, and <code class="docutils literal notranslate"><span class="pre">x</span></code> as
+<code class="docutils literal notranslate"><span class="pre">sx</span></code> twice when the qubit does not play X(π) as one <code class="docutils literal notranslate"><span class="pre">x_pi</span></code>. They call gates only, so
 they decompose into the native gates.</p></li>
 </ul>
 </section>
@@ -753,10 +758,10 @@ they decompose into the native gates.</p></li>
 <h2>Overriding<a class="headerlink" href="#overriding" title="Link to this heading"></a></h2>
 <p>An override of a native gate should keep its qubit syncs: materialisation warns when it
 does not.</p>
-<p><code class="docutils literal notranslate"><span class="pre">rx</span></code> and <code class="docutils literal notranslate"><span class="pre">ry</span></code> decompose into <code class="docutils literal notranslate"><span class="pre">SX</span></code> and <code class="docutils literal notranslate"><span class="pre">X</span></code>. So a device whose <code class="docutils literal notranslate"><span class="pre">rx</span></code> and <code class="docutils literal notranslate"><span class="pre">ry</span></code>
-are native, with <code class="docutils literal notranslate"><span class="pre">X</span></code> and <code class="docutils literal notranslate"><span class="pre">SX</span></code> as <code class="docutils literal notranslate"><span class="pre">rx(π)</span></code> and <code class="docutils literal notranslate"><span class="pre">rx(π/2)</span></code>, must override <code class="docutils literal notranslate"><span class="pre">rx</span></code>,
-<code class="docutils literal notranslate"><span class="pre">ry</span></code>, <code class="docutils literal notranslate"><span class="pre">X</span></code> and <code class="docutils literal notranslate"><span class="pre">SX</span></code> together, each with its new kind. Overriding <code class="docutils literal notranslate"><span class="pre">X</span></code> alone as
-<code class="docutils literal notranslate"><span class="pre">rx(π)</span></code> makes a cycle, <code class="docutils literal notranslate"><span class="pre">X</span> <span class="pre">→</span> <span class="pre">rx</span> <span class="pre">→</span> <span class="pre">X</span></code>.</p>
+<p><code class="docutils literal notranslate"><span class="pre">rx</span></code> and <code class="docutils literal notranslate"><span class="pre">ry</span></code> decompose into <code class="docutils literal notranslate"><span class="pre">sx</span></code> and <code class="docutils literal notranslate"><span class="pre">x</span></code>. So a device whose <code class="docutils literal notranslate"><span class="pre">rx</span></code> and <code class="docutils literal notranslate"><span class="pre">ry</span></code>
+are native, with <code class="docutils literal notranslate"><span class="pre">x</span></code> and <code class="docutils literal notranslate"><span class="pre">sx</span></code> as <code class="docutils literal notranslate"><span class="pre">rx(π)</span></code> and <code class="docutils literal notranslate"><span class="pre">rx(π/2)</span></code>, must override <code class="docutils literal notranslate"><span class="pre">rx</span></code>,
+<code class="docutils literal notranslate"><span class="pre">ry</span></code>, <code class="docutils literal notranslate"><span class="pre">x</span></code> and <code class="docutils literal notranslate"><span class="pre">sx</span></code> together, each with its new kind. Overriding <code class="docutils literal notranslate"><span class="pre">x</span></code> alone as
+<code class="docutils literal notranslate"><span class="pre">rx(π)</span></code> makes a cycle, <code class="docutils literal notranslate"><span class="pre">x</span> <span class="pre">→</span> <span class="pre">rx</span> <span class="pre">→</span> <span class="pre">x</span></code>.</p>
 </section>
 <section id="mode-ids">
 <h2>Mode IDs<a class="headerlink" href="#mode-ids" title="Link to this heading"></a></h2>
@@ -1187,22 +1192,6 @@ The builder raises <code class="docutils literal notranslate"><span class="pre">
 </dd></dl>
 
 <dl class="py function">
-<dt class="sig sig-object py" id="qat.experimental.system_data.materialisers.operations.defaults.make_cx_operation">
-<span class="sig-name descname"><span class="pre">make_cx_operation</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">target_qubit_id</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#qat.experimental.system_data.materialisers.operations.defaults.make_cx_operation" title="Link to this definition"></a></dt>
-<dd><p>Return a CX (controlled-X) gate placeholder.</p>
-<p>Not yet implemented in <a class="reference internal" href="qat.ir.instruction_builder.html#qat.ir.instruction_builder.QuantumInstructionBuilder" title="qat.ir.instruction_builder.QuantumInstructionBuilder"><code class="xref py py-class docutils literal notranslate"><span class="pre">QuantumInstructionBuilder</span></code></a>.
-The builder raises <code class="docutils literal notranslate"><span class="pre">NotImplementedError</span></code> for <code class="docutils literal notranslate"><span class="pre">cX</span></code> operations.</p>
-<dl class="field-list simple">
-<dt class="field-odd">Parameters<span class="colon">:</span></dt>
-<dd class="field-odd"><p><span class="target" id="qat.experimental.system_data.materialisers.operations.defaults.make_cx_operation.params.target_qubit_id"></span><strong>target_qubit_id</strong><a class="paramlink headerlink reference internal" href="#qat.experimental.system_data.materialisers.operations.defaults.make_cx_operation.params.target_qubit_id">¶</a> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">str</span></code></span>) – Identifier of the target qubit.</p>
-</dd>
-<dt class="field-even">Return type<span class="colon">:</span></dt>
-<dd class="field-even"><p><span class="sphinx_autodoc_typehints-type"><a class="reference internal" href="qat.experimental.system_data.canonical.schema.html#qat.experimental.system_data.canonical.schema.OperationData" title="qat.experimental.system_data.canonical.schema.OperationData"><code class="xref py py-class docutils literal notranslate"><span class="pre">OperationData</span></code></a></span></p>
-</dd>
-</dl>
-</dd></dl>
-
-<dl class="py function">
 <dt class="sig sig-object py" id="qat.experimental.system_data.materialisers.operations.defaults.make_cy_operation">
 <span class="sig-name descname"><span class="pre">make_cy_operation</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">target_qubit_id</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#qat.experimental.system_data.materialisers.operations.defaults.make_cy_operation" title="Link to this definition"></a></dt>
 <dd><p>Return a CY (controlled-Y) gate placeholder.</p>
@@ -1264,9 +1253,9 @@ ddrop_reset calibration payload. Omit when no delay is calibrated.</p>
 qubit (e.g. <code class="docutils literal notranslate"><span class="pre">(&quot;q1&quot;,</span> <span class="pre">&quot;q2&quot;)</span></code>). Generates ZX, ECR, and CNOT for each.</p></li>
 <li><p><span class="target" id="qat.experimental.system_data.materialisers.operations.defaults.make_default_operations.params.control_qubit_ids"></span><strong>control_qubit_ids</strong><a class="paramlink headerlink reference internal" href="#qat.experimental.system_data.materialisers.operations.defaults.make_default_operations.params.control_qubit_ids">¶</a> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">tuple</span></code>[<code class="xref py py-class docutils literal notranslate"><span class="pre">str</span></code>, <code class="xref py py-data docutils literal notranslate"><span class="pre">...</span></code>]</span>) – Identifiers of qubits that drive this qubit (i.e. this
 qubit is the target). Generates the ZX tones for each.</p></li>
-<li><p><span class="target" id="qat.experimental.system_data.materialisers.operations.defaults.make_default_operations.params.has_x_pi"></span><strong>has_x_pi</strong><a class="paramlink headerlink reference internal" href="#qat.experimental.system_data.materialisers.operations.defaults.make_default_operations.params.has_x_pi">¶</a> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">bool</span></code></span>) – Whether the qubit plays X(π) as one calibrated <code class="docutils literal notranslate"><span class="pre">X_pi</span></code> pulse.
-Controls inclusion of <code class="docutils literal notranslate"><span class="pre">X_pi</span></code>, and whether <code class="docutils literal notranslate"><span class="pre">X</span></code> and <code class="docutils literal notranslate"><span class="pre">ecr_&lt;t&gt;</span></code> play it or two
-<code class="docutils literal notranslate"><span class="pre">X_pi_2</span></code>.</p></li>
+<li><p><span class="target" id="qat.experimental.system_data.materialisers.operations.defaults.make_default_operations.params.has_x_pi"></span><strong>has_x_pi</strong><a class="paramlink headerlink reference internal" href="#qat.experimental.system_data.materialisers.operations.defaults.make_default_operations.params.has_x_pi">¶</a> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">bool</span></code></span>) – Whether the qubit plays X(π) as one calibrated <code class="docutils literal notranslate"><span class="pre">x_pi</span></code> pulse.
+Controls inclusion of <code class="docutils literal notranslate"><span class="pre">x_pi</span></code>, and whether <code class="docutils literal notranslate"><span class="pre">x</span></code> and <code class="docutils literal notranslate"><span class="pre">ecr_&lt;t&gt;</span></code> play it or two
+<code class="docutils literal notranslate"><span class="pre">x_pi_2</span></code>.</p></li>
 <li><p><span class="target" id="qat.experimental.system_data.materialisers.operations.defaults.make_default_operations.params.reset_methods"></span><strong>reset_methods</strong><a class="paramlink headerlink reference internal" href="#qat.experimental.system_data.materialisers.operations.defaults.make_default_operations.params.reset_methods">¶</a> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">tuple</span></code>[<a class="reference internal" href="qat.experimental.system_data.canonical.schema.html#qat.experimental.system_data.canonical.schema.ResetData" title="qat.experimental.system_data.canonical.schema.ResetData"><code class="xref py py-class docutils literal notranslate"><span class="pre">ResetData</span></code></a>, <code class="xref py py-data docutils literal notranslate"><span class="pre">...</span></code>]</span>) – Supported reset strategies (top-level canonical metadata).</p></li>
 <li><p><span class="target" id="qat.experimental.system_data.materialisers.operations.defaults.make_default_operations.params.default_reset_method"></span><strong>default_reset_method</strong><a class="paramlink headerlink reference internal" href="#qat.experimental.system_data.materialisers.operations.defaults.make_default_operations.params.default_reset_method">¶</a> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">str</span></code> | <code class="xref py py-obj docutils literal notranslate"><span class="pre">None</span></code></span>) – Default reset method type selected from
 <code class="docutils literal notranslate"><span class="pre">reset_methods</span></code>.</p></li>
@@ -1321,13 +1310,13 @@ on the <code class="docutils literal notranslate"><span class="pre">drive</span>
 <div class="highlight-default notranslate"><div class="highlight"><pre><span></span>ZX(π/4, ctrl→tgt) → X(π) pulses on ctrl → ZX(−π/4, ctrl→tgt)
 </pre></div>
 </div>
-<p>It calls the X(π) pulses directly, not the <code class="docutils literal notranslate"><span class="pre">X</span></code> gate, so it is native.</p>
+<p>It calls the X(π) pulses directly, not the <code class="docutils literal notranslate"><span class="pre">x</span></code> gate, so it is native.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Parameters<span class="colon">:</span></dt>
 <dd class="field-odd"><ul class="simple">
 <li><p><span class="target" id="qat.experimental.system_data.materialisers.operations.defaults.make_ecr_operation.params.target_qubit_id"></span><strong>target_qubit_id</strong><a class="paramlink headerlink reference internal" href="#qat.experimental.system_data.materialisers.operations.defaults.make_ecr_operation.params.target_qubit_id">¶</a> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">str</span></code></span>) – Identifier of the target qubit (e.g. <code class="docutils literal notranslate"><span class="pre">&quot;q1&quot;</span></code>).</p></li>
 <li><p><span class="target" id="qat.experimental.system_data.materialisers.operations.defaults.make_ecr_operation.params.own_qubit_id"></span><strong>own_qubit_id</strong><a class="paramlink headerlink reference internal" href="#qat.experimental.system_data.materialisers.operations.defaults.make_ecr_operation.params.own_qubit_id">¶</a> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">str</span></code></span>) – Identifier of the owning control qubit (e.g. <code class="docutils literal notranslate"><span class="pre">&quot;q0&quot;</span></code>).</p></li>
-<li><p><span class="target" id="qat.experimental.system_data.materialisers.operations.defaults.make_ecr_operation.params.has_x_pi"></span><strong>has_x_pi</strong><a class="paramlink headerlink reference internal" href="#qat.experimental.system_data.materialisers.operations.defaults.make_ecr_operation.params.has_x_pi">¶</a> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">bool</span></code></span>) – Whether the control plays X(π) as one calibrated <code class="docutils literal notranslate"><span class="pre">X_pi</span></code> pulse.</p></li>
+<li><p><span class="target" id="qat.experimental.system_data.materialisers.operations.defaults.make_ecr_operation.params.has_x_pi"></span><strong>has_x_pi</strong><a class="paramlink headerlink reference internal" href="#qat.experimental.system_data.materialisers.operations.defaults.make_ecr_operation.params.has_x_pi">¶</a> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">bool</span></code></span>) – Whether the control plays X(π) as one calibrated <code class="docutils literal notranslate"><span class="pre">x_pi</span></code> pulse.</p></li>
 </ul>
 </dd>
 <dt class="field-even">Return type<span class="colon">:</span></dt>
@@ -1434,15 +1423,15 @@ the method’s <code class="docutils literal notranslate"><span class="pre">oper
 <dl class="py function">
 <dt class="sig sig-object py" id="qat.experimental.system_data.materialisers.operations.defaults.make_rx_gate">
 <span class="sig-name descname"><span class="pre">make_rx_gate</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#qat.experimental.system_data.materialisers.operations.defaults.make_rx_gate" title="Link to this definition"></a></dt>
-<dd><p>Return the Rx(θ) gate, which decomposes into <code class="docutils literal notranslate"><span class="pre">SX</span></code>, <code class="docutils literal notranslate"><span class="pre">X</span></code>, <code class="docutils literal notranslate"><span class="pre">rz</span></code> and <code class="docutils literal notranslate"><span class="pre">U</span></code>.</p>
-<p>The canonical parameterized X-axis rotation. <code class="docutils literal notranslate"><span class="pre">SXdg</span></code> is a fixed-angle alias of it.</p>
+<dd><p>Return the Rx(θ) gate, which decomposes into <code class="docutils literal notranslate"><span class="pre">sx</span></code>, <code class="docutils literal notranslate"><span class="pre">x</span></code>, <code class="docutils literal notranslate"><span class="pre">rz</span></code> and <code class="docutils literal notranslate"><span class="pre">u3</span></code>.</p>
+<p>The canonical parameterized X-axis rotation. <code class="docutils literal notranslate"><span class="pre">sxdg</span></code> is a fixed-angle alias of it.</p>
 <p>Variant selection:</p>
 <ul class="simple">
-<li><p>θ ≈  π/2 → <code class="docutils literal notranslate"><span class="pre">SX</span></code></p></li>
-<li><p>θ ≈ −π/2 → rz(−π) → <code class="docutils literal notranslate"><span class="pre">SX</span></code> → rz(π)</p></li>
-<li><p>θ ≈  π → <code class="docutils literal notranslate"><span class="pre">X</span></code></p></li>
-<li><p>θ ≈ −π → rz(−π) → <code class="docutils literal notranslate"><span class="pre">X</span></code> → rz(π)</p></li>
-<li><p>default → decompose via <code class="docutils literal notranslate"><span class="pre">U</span></code> gate</p></li>
+<li><p>θ ≈  π/2 → <code class="docutils literal notranslate"><span class="pre">sx</span></code></p></li>
+<li><p>θ ≈ −π/2 → rz(−π) → <code class="docutils literal notranslate"><span class="pre">sx</span></code> → rz(π)</p></li>
+<li><p>θ ≈  π → <code class="docutils literal notranslate"><span class="pre">x</span></code></p></li>
+<li><p>θ ≈ −π → rz(−π) → <code class="docutils literal notranslate"><span class="pre">x</span></code> → rz(π)</p></li>
+<li><p>default → decompose via <code class="docutils literal notranslate"><span class="pre">u3</span></code> gate</p></li>
 </ul>
 <p>Default angle is π.</p>
 <dl class="field-list simple">
@@ -1455,16 +1444,16 @@ the method’s <code class="docutils literal notranslate"><span class="pre">oper
 <dl class="py function">
 <dt class="sig sig-object py" id="qat.experimental.system_data.materialisers.operations.defaults.make_ry_gate">
 <span class="sig-name descname"><span class="pre">make_ry_gate</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#qat.experimental.system_data.materialisers.operations.defaults.make_ry_gate" title="Link to this definition"></a></dt>
-<dd><p>Return the Ry(θ) gate, which decomposes into <code class="docutils literal notranslate"><span class="pre">SX</span></code>, <code class="docutils literal notranslate"><span class="pre">X</span></code>, <code class="docutils literal notranslate"><span class="pre">rz</span></code> and <code class="docutils literal notranslate"><span class="pre">U</span></code>.</p>
-<p>The canonical parameterized Y-axis rotation. The named gate <code class="docutils literal notranslate"><span class="pre">Y</span></code> is a
+<dd><p>Return the Ry(θ) gate, which decomposes into <code class="docutils literal notranslate"><span class="pre">sx</span></code>, <code class="docutils literal notranslate"><span class="pre">x</span></code>, <code class="docutils literal notranslate"><span class="pre">rz</span></code> and <code class="docutils literal notranslate"><span class="pre">u3</span></code>.</p>
+<p>The canonical parameterized Y-axis rotation. The named gate <code class="docutils literal notranslate"><span class="pre">y</span></code> is a
 fixed-angle alias of this operation.</p>
 <p>Variant selection mirrors the <code class="docutils literal notranslate"><span class="pre">QuantumInstructionBuilder.Y</span></code> dispatch:</p>
 <ul class="simple">
-<li><p>θ ≈  π/2 → rz(−π/2) → SX → rz(π/2)</p></li>
-<li><p>θ ≈ −π/2 → rz( π/2) → SX → rz(−π/2)</p></li>
-<li><p>θ ≈  π → rz(−π/2) → X → rz(π/2)</p></li>
-<li><p>θ ≈ −π → rz( π/2) → X → rz(−π/2)</p></li>
-<li><p>default → decompose via <code class="docutils literal notranslate"><span class="pre">U(theta,</span> <span class="pre">phi=0,</span> <span class="pre">lambda=0)</span></code></p></li>
+<li><p>θ ≈  π/2 → rz(−π/2) → sx → rz(π/2)</p></li>
+<li><p>θ ≈ −π/2 → rz( π/2) → sx → rz(−π/2)</p></li>
+<li><p>θ ≈  π → rz(−π/2) → x → rz(π/2)</p></li>
+<li><p>θ ≈ −π → rz( π/2) → x → rz(−π/2)</p></li>
+<li><p>default → decompose via <code class="docutils literal notranslate"><span class="pre">u3(theta,</span> <span class="pre">phi=0,</span> <span class="pre">lambda=0)</span></code></p></li>
 </ul>
 <p>Default angle is π.</p>
 <dl class="field-list simple">
@@ -1478,8 +1467,8 @@ fixed-angle alias of this operation.</p>
 <dt class="sig sig-object py" id="qat.experimental.system_data.materialisers.operations.defaults.make_rz_gate">
 <span class="sig-name descname"><span class="pre">make_rz_gate</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">qubit_id</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">control_qubit_ids</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">()</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#qat.experimental.system_data.materialisers.operations.defaults.make_rz_gate" title="Link to this definition"></a></dt>
 <dd><p>Return the Rz(θ) virtual rotation gate.</p>
-<p>The canonical parameterized Z-axis rotation. All named Z-axis gates (<code class="docutils literal notranslate"><span class="pre">Z</span></code>,
-<code class="docutils literal notranslate"><span class="pre">S</span></code>, <code class="docutils literal notranslate"><span class="pre">Sdg</span></code>, <code class="docutils literal notranslate"><span class="pre">T</span></code>, <code class="docutils literal notranslate"><span class="pre">Tdg</span></code>) are fixed-angle aliases of this operation.</p>
+<p>The canonical parameterized Z-axis rotation. All named Z-axis gates (<code class="docutils literal notranslate"><span class="pre">z</span></code>,
+<code class="docutils literal notranslate"><span class="pre">s</span></code>, <code class="docutils literal notranslate"><span class="pre">sdg</span></code>, <code class="docutils literal notranslate"><span class="pre">t</span></code>, <code class="docutils literal notranslate"><span class="pre">tdg</span></code>) are fixed-angle aliases of this operation.</p>
 <p>Applies a virtual Rz rotation as reference-frame phase shifts on every mode at this
 qubit’s frequency, mirroring <code class="xref py py-meth docutils literal notranslate"><span class="pre">QuantumInstructionBuilder._hw_Z()</span></code>:</p>
 <ul class="simple">
@@ -1543,7 +1532,7 @@ The builder raises <code class="docutils literal notranslate"><span class="pre">
 <dl class="py function">
 <dt class="sig sig-object py" id="qat.experimental.system_data.materialisers.operations.defaults.make_sx_operation">
 <span class="sig-name descname"><span class="pre">make_sx_operation</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">qubit_id</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#qat.experimental.system_data.materialisers.operations.defaults.make_sx_operation" title="Link to this definition"></a></dt>
-<dd><p>Return the native SX (√X) gate: one <code class="docutils literal notranslate"><span class="pre">X_pi_2</span></code> pulse.</p>
+<dd><p>Return the native SX (√X) gate: one <code class="docutils literal notranslate"><span class="pre">x_pi_2</span></code> pulse.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Parameters<span class="colon">:</span></dt>
 <dd class="field-odd"><p><span class="target" id="qat.experimental.system_data.materialisers.operations.defaults.make_sx_operation.params.qubit_id"></span><strong>qubit_id</strong><a class="paramlink headerlink reference internal" href="#qat.experimental.system_data.materialisers.operations.defaults.make_sx_operation.params.qubit_id">¶</a> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">str</span></code></span>) – Identifier of the qubit that owns the gate.</p>
@@ -1606,14 +1595,14 @@ reduces to a pure Z rotation. Implemented by delegating directly to <code class=
 <dl class="py function">
 <dt class="sig sig-object py" id="qat.experimental.system_data.materialisers.operations.defaults.make_u2_gate">
 <span class="sig-name descname"><span class="pre">make_u2_gate</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#qat.experimental.system_data.materialisers.operations.defaults.make_u2_gate" title="Link to this definition"></a></dt>
-<dd><p>Return the U2(φ, λ) gate: U(π/2, φ, λ).</p>
+<dd><p>Return the U2(φ, λ) gate: <code class="docutils literal notranslate"><span class="pre">u3(π/2,</span> <span class="pre">φ,</span> <span class="pre">λ)</span></code>.</p>
 <p><code class="docutils literal notranslate"><span class="pre">u2(φ,</span> <span class="pre">λ)</span></code> in QASM2 <code class="docutils literal notranslate"><span class="pre">qelib1.inc</span></code> is equivalent to <code class="docutils literal notranslate"><span class="pre">U(π/2,</span> <span class="pre">φ,</span> <span class="pre">λ)</span></code>.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Return type<span class="colon">:</span></dt>
 <dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><a class="reference internal" href="qat.experimental.system_data.canonical.schema.html#qat.experimental.system_data.canonical.schema.OperationData" title="qat.experimental.system_data.canonical.schema.OperationData"><code class="xref py py-class docutils literal notranslate"><span class="pre">OperationData</span></code></a></span></p>
 </dd>
 <dt class="field-even">Returns<span class="colon">:</span></dt>
-<dd class="field-even"><p>A <code class="docutils literal notranslate"><span class="pre">u2</span></code> operation that delegates to <code class="docutils literal notranslate"><span class="pre">U</span></code> with a fixed <code class="docutils literal notranslate"><span class="pre">theta=π/2</span></code>.</p>
+<dd class="field-even"><p>A <code class="docutils literal notranslate"><span class="pre">u2</span></code> operation that delegates to <code class="docutils literal notranslate"><span class="pre">u3</span></code> with a fixed <code class="docutils literal notranslate"><span class="pre">theta=π/2</span></code>.</p>
 </dd>
 </dl>
 </dd></dl>
@@ -1621,9 +1610,9 @@ reduces to a pure Z rotation. Implemented by delegating directly to <code class=
 <dl class="py function">
 <dt class="sig sig-object py" id="qat.experimental.system_data.materialisers.operations.defaults.make_u_gate">
 <span class="sig-name descname"><span class="pre">make_u_gate</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#qat.experimental.system_data.materialisers.operations.defaults.make_u_gate" title="Link to this definition"></a></dt>
-<dd><p>Return the U(θ, φ, λ) gate.</p>
+<dd><p>Return the <code class="docutils literal notranslate"><span class="pre">u3</span></code> gate, U(θ, φ, λ).</p>
 <p>Decomposition matches <code class="xref py py-meth docutils literal notranslate"><span class="pre">QuantumInstructionBuilder.U()</span></code> and is expressed in terms
-of the <code class="docutils literal notranslate"><span class="pre">rz</span></code> and <code class="docutils literal notranslate"><span class="pre">SX</span></code> gates.</p>
+of the <code class="docutils literal notranslate"><span class="pre">rz</span></code> and <code class="docutils literal notranslate"><span class="pre">sx</span></code> gates.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Return type<span class="colon">:</span></dt>
 <dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><a class="reference internal" href="qat.experimental.system_data.canonical.schema.html#qat.experimental.system_data.canonical.schema.OperationData" title="qat.experimental.system_data.canonical.schema.OperationData"><code class="xref py py-class docutils literal notranslate"><span class="pre">OperationData</span></code></a></span></p>
@@ -1635,13 +1624,13 @@ of the <code class="docutils literal notranslate"><span class="pre">rz</span></c
 <dt class="sig sig-object py" id="qat.experimental.system_data.materialisers.operations.defaults.make_x_gate">
 <span class="sig-name descname"><span class="pre">make_x_gate</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">qubit_id</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">has_x_pi</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">True</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#qat.experimental.system_data.materialisers.operations.defaults.make_x_gate" title="Link to this definition"></a></dt>
 <dd><p>Return the X (Pauli-X) gate.</p>
-<p>When the qubit plays X(π) as one <code class="docutils literal notranslate"><span class="pre">X_pi</span></code>, <code class="docutils literal notranslate"><span class="pre">X</span></code> is native and plays it. Otherwise,
-it is a gate that calls <code class="docutils literal notranslate"><span class="pre">SX</span></code> twice.</p>
+<p>When the qubit plays X(π) as one <code class="docutils literal notranslate"><span class="pre">x_pi</span></code>, <code class="docutils literal notranslate"><span class="pre">x</span></code> is native and plays it. Otherwise,
+it is a gate that calls <code class="docutils literal notranslate"><span class="pre">sx</span></code> twice.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Parameters<span class="colon">:</span></dt>
 <dd class="field-odd"><ul class="simple">
 <li><p><span class="target" id="qat.experimental.system_data.materialisers.operations.defaults.make_x_gate.params.qubit_id"></span><strong>qubit_id</strong><a class="paramlink headerlink reference internal" href="#qat.experimental.system_data.materialisers.operations.defaults.make_x_gate.params.qubit_id">¶</a> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">str</span></code></span>) – Identifier of the qubit that owns the gate.</p></li>
-<li><p><span class="target" id="qat.experimental.system_data.materialisers.operations.defaults.make_x_gate.params.has_x_pi"></span><strong>has_x_pi</strong><a class="paramlink headerlink reference internal" href="#qat.experimental.system_data.materialisers.operations.defaults.make_x_gate.params.has_x_pi">¶</a> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">bool</span></code></span>) – Whether the qubit plays X(π) as one calibrated <code class="docutils literal notranslate"><span class="pre">X_pi</span></code> pulse.</p></li>
+<li><p><span class="target" id="qat.experimental.system_data.materialisers.operations.defaults.make_x_gate.params.has_x_pi"></span><strong>has_x_pi</strong><a class="paramlink headerlink reference internal" href="#qat.experimental.system_data.materialisers.operations.defaults.make_x_gate.params.has_x_pi">¶</a> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">bool</span></code></span>) – Whether the qubit plays X(π) as one calibrated <code class="docutils literal notranslate"><span class="pre">x_pi</span></code> pulse.</p></li>
 </ul>
 </dd>
 <dt class="field-even">Return type<span class="colon">:</span></dt>
