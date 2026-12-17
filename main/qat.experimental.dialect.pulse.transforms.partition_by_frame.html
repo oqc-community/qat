@@ -6,7 +6,7 @@
   <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>qat.experimental.dialect.pulse.transforms.partition_by_frame module &mdash; qat-compiler 3.0.0.post482.dev20261216110003 documentation</title>
+  <title>qat.experimental.dialect.pulse.transforms.partition_by_frame module &mdash; qat-compiler 3.0.0.post483.dev20261217130049 documentation</title>
       <link rel="stylesheet" type="text/css" href="_static/pygments.css?v=bb4b49ea" />
       <link rel="stylesheet" type="text/css" href="_static/css/theme.css?v=9edc463e" />
       <link rel="stylesheet" type="text/css" href="_static/graphviz.css?v=4ae1632d" />
@@ -757,7 +757,10 @@ once per frame operand resolving to this lineage, so repeats are always
 adjacent and checking the tail is enough to deduplicate them.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Return type<span class="colon">:</span></dt>
-<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-obj docutils literal notranslate"><span class="pre">None</span></code></span></p>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><a class="reference internal" href="#qat.experimental.dialect.pulse.transforms.partition_by_frame.FrameNode" title="qat.experimental.dialect.pulse.transforms.partition_by_frame.FrameNode"><code class="xref py py-class docutils literal notranslate"><span class="pre">FrameNode</span></code></a></span></p>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p>The node recording <code class="docutils literal notranslate"><span class="pre">op</span></code>, either new or the existing tail.</p>
 </dd>
 </dl>
 </dd></dl>
@@ -806,7 +809,10 @@ lineages.</p>
 <dd><p>Record <code class="docutils literal notranslate"><span class="pre">op</span></code>’s use of <code class="docutils literal notranslate"><span class="pre">lineage</span></code>, optionally claiming <code class="docutils literal notranslate"><span class="pre">result</span></code>.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Return type<span class="colon">:</span></dt>
-<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-obj docutils literal notranslate"><span class="pre">None</span></code></span></p>
+<dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><a class="reference internal" href="#qat.experimental.dialect.pulse.transforms.partition_by_frame.FrameNode" title="qat.experimental.dialect.pulse.transforms.partition_by_frame.FrameNode"><code class="xref py py-class docutils literal notranslate"><span class="pre">FrameNode</span></code></a></span></p>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p>The node in <code class="docutils literal notranslate"><span class="pre">lineage</span></code> that records <code class="docutils literal notranslate"><span class="pre">op</span></code>.</p>
 </dd>
 </dl>
 </dd></dl>
@@ -818,6 +824,25 @@ lineages.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Return type<span class="colon">:</span></dt>
 <dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><a class="reference internal" href="#qat.experimental.dialect.pulse.transforms.partition_by_frame.FrameLineage" title="qat.experimental.dialect.pulse.transforms.partition_by_frame.FrameLineage"><code class="xref py py-class docutils literal notranslate"><span class="pre">FrameLineage</span></code></a></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="qat.experimental.dialect.pulse.transforms.partition_by_frame.FrameLineageAnalysis.claim">
+<span class="sig-name descname"><span class="pre">claim</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">value</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">lineage</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#qat.experimental.dialect.pulse.transforms.partition_by_frame.FrameLineageAnalysis.claim" title="Link to this definition"></a></dt>
+<dd><p>Record <code class="docutils literal notranslate"><span class="pre">lineage</span></code> as the owner of <code class="docutils literal notranslate"><span class="pre">value</span></code>, without adding an operation.</p>
+<p>Use this for a frame value that no operation returns, such as a block argument fed
+by a frame from outside its region.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><span class="target" id="qat.experimental.dialect.pulse.transforms.partition_by_frame.FrameLineageAnalysis.claim.params.value"></span><strong>value</strong><a class="paramlink headerlink reference internal" href="#qat.experimental.dialect.pulse.transforms.partition_by_frame.FrameLineageAnalysis.claim.params.value">¶</a> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">SSAValue</span></code></span>) – The value that carries <code class="docutils literal notranslate"><span class="pre">lineage</span></code>’s frame.</p></li>
+<li><p><span class="target" id="qat.experimental.dialect.pulse.transforms.partition_by_frame.FrameLineageAnalysis.claim.params.lineage"></span><strong>lineage</strong><a class="paramlink headerlink reference internal" href="#qat.experimental.dialect.pulse.transforms.partition_by_frame.FrameLineageAnalysis.claim.params.lineage">¶</a> (<span class="sphinx_autodoc_typehints-type"><a class="reference internal" href="#qat.experimental.dialect.pulse.transforms.partition_by_frame.FrameLineage" title="qat.experimental.dialect.pulse.transforms.partition_by_frame.FrameLineage"><code class="xref py py-class docutils literal notranslate"><span class="pre">FrameLineage</span></code></a></span>) – The lineage that owns <code class="docutils literal notranslate"><span class="pre">value</span></code>.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Return type<span class="colon">:</span></dt>
+<dd class="field-even"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-obj docutils literal notranslate"><span class="pre">None</span></code></span></p>
 </dd>
 </dl>
 </dd></dl>
@@ -868,7 +893,8 @@ This factory is useful when a caller already owns complete lineage records.</p>
 <span class="sig-name descname"><span class="pre">lineages_for_op</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">op</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#qat.experimental.dialect.pulse.transforms.partition_by_frame.FrameLineageAnalysis.lineages_for_op" title="Link to this definition"></a></dt>
 <dd><p>Return every lineage <code class="docutils literal notranslate"><span class="pre">op</span></code> is attached to, in encounter order.</p>
 <p>Empty for operations the analysis does not track, such as constants and the region-
-bearing operations that merely enclose a lineage.</p>
+bearing operations that merely enclose a lineage. <code class="docutils literal notranslate"><span class="pre">pulse.parallel</span></code> is the
+exception: it acts on a frame, so it belongs to that frame’s lineage.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Return type<span class="colon">:</span></dt>
 <dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">tuple</span></code>[<a class="reference internal" href="#qat.experimental.dialect.pulse.transforms.partition_by_frame.FrameLineage" title="qat.experimental.dialect.pulse.transforms.partition_by_frame.FrameLineage"><code class="xref py py-class docutils literal notranslate"><span class="pre">FrameLineage</span></code></a>, <code class="xref py py-data docutils literal notranslate"><span class="pre">...</span></code>]</span></p>
@@ -969,6 +995,10 @@ operations themselves at whatever depth they occur, so ownership stays decidable
 per operation. Each node’s parent is the enclosing region-bearing op, so
 <a class="reference internal" href="#qat.experimental.dialect.pulse.transforms.partition_by_frame.FrameLineage.entry_ops" title="qat.experimental.dialect.pulse.transforms.partition_by_frame.FrameLineage.entry_ops"><code class="xref py py-attr docutils literal notranslate"><span class="pre">FrameLineage.entry_ops</span></code></a> recovers the entry-block ops a lineage passes
 through.</p>
+<p><code class="docutils literal notranslate"><span class="pre">pulse.parallel</span></code> joins the lineage of the frame it acts on, and so do its lanes, the
+pulses, acquisitions and waits in its region, and its frame result. Its
+<code class="docutils literal notranslate"><span class="pre">pulse.yield</span></code> has no frame, so it joins no lineage. Its acquisitions join none
+either, like the acquisition from <code class="docutils literal notranslate"><span class="pre">pulse.acquire</span></code>.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Parameters<span class="colon">:</span></dt>
 <dd class="field-odd"><p><span class="target" id="qat.experimental.dialect.pulse.transforms.partition_by_frame.build_frame_lineage_analysis.params.module"></span><strong>module</strong><a class="paramlink headerlink reference internal" href="#qat.experimental.dialect.pulse.transforms.partition_by_frame.build_frame_lineage_analysis.params.module">¶</a> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">ModuleOp</span></code></span>) – Module containing pulse operations.</p>
