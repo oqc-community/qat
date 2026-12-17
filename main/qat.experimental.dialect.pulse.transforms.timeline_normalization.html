@@ -6,7 +6,7 @@
   <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>qat.experimental.dialect.pulse.transforms.timeline_normalization module &mdash; qat-compiler 3.0.0.post483.dev20261217130049 documentation</title>
+  <title>qat.experimental.dialect.pulse.transforms.timeline_normalization module &mdash; qat-compiler 3.0.0.post484.dev20261217130057 documentation</title>
       <link rel="stylesheet" type="text/css" href="_static/pygments.css?v=bb4b49ea" />
       <link rel="stylesheet" type="text/css" href="_static/css/theme.css?v=9edc463e" />
       <link rel="stylesheet" type="text/css" href="_static/graphviz.css?v=4ae1632d" />
@@ -745,6 +745,10 @@ resolvable. We do this conservatively; any unknown operation with a body (region
 invalidate temporal relationships for all frames, as we do not have context to understand
 the meaning of the region (and if it applies to all frames). For operations without a body
 that consume frames, we just invalidate the relationships of those frames.</p>
+<p><code class="docutils literal notranslate"><span class="pre">pulse.parallel</span></code> is understood: its lanes run side by side on one frame, so the frame
+advances by its longest lane and keeps its temporal relationships, and other frames are
+unaffected. The lanes have an implicit sync at the end of the region, which is resolved in
+the same way: shorter lanes wait at their end, so every lane lasts as long as the longest.</p>
 <p>In practice, the way we track temporal relationships is through “domains”. Domains contain
 frames as members. They are relative to a temporal “anchor point” that frames have an
 accumulated time relative to. Frames are added to and removed from domains as needed.
@@ -796,6 +800,9 @@ defined.</p></li>
 timing of the frames are treated as unknown.</p></li>
 <li><p>Operations with regions are conservatively handled. For non-isolated operations we
 invalidate tracked frame relationships before visiting region bodies.</p></li>
+<li><p>A ParallelOp advances its frame by its longest lane, as if it were one operation.
+Other frames keep their relationships. Its lanes are padded with waits at their end
+so that they all last as long as the longest lane.</p></li>
 <li><p>Isolated region operations are analyzed with a fresh tracker so they do not affect
 outer frame facts.</p></li>
 <li><p>Unknown operations that consume frames are assumed to have unknown scheduling

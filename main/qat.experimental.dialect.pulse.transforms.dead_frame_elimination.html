@@ -6,7 +6,7 @@
   <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>qat.experimental.dialect.pulse.transforms.dead_frame_elimination module &mdash; qat-compiler 3.0.0.post483.dev20261217130049 documentation</title>
+  <title>qat.experimental.dialect.pulse.transforms.dead_frame_elimination module &mdash; qat-compiler 3.0.0.post484.dev20261217130057 documentation</title>
       <link rel="stylesheet" type="text/css" href="_static/pygments.css?v=bb4b49ea" />
       <link rel="stylesheet" type="text/css" href="_static/css/theme.css?v=9edc463e" />
       <link rel="stylesheet" type="text/css" href="_static/graphviz.css?v=4ae1632d" />
@@ -742,8 +742,10 @@ the lineage is conservatively preserved instead of rewriting that structure.</p>
 <li><p><strong>Live operations</strong> (hardware-visible): AcquireOp, PulseOp,
 StartContinuousWaveformOp, StopContinuousWaveformOp, SynchronizeOp. A frame is
 preserved if its lineage contains any live operation.</p></li>
-<li><p><strong>Non-live operations</strong> (frame metadata/timing): CreateFrameOp, PhaseSetOp,
-PhaseShiftOp, WaitOp. These do not prevent frame elimination.</p></li>
+<li><p><strong>Non-live operations</strong> (frame metadata/timing): CreateFrameOp, ParallelOp,
+PhaseSetOp, PhaseShiftOp, WaitOp. These do not prevent frame elimination. The
+operations inside a ParallelOp are classified on their own, so a pulse or acquisition
+there keeps the frame alive; a dead ParallelOp is erased with its region.</p></li>
 <li><p><strong>Unknown operations</strong> (outside pulse dialect): Operations unknown to this pass
 are conservatively treated as live (fail-safe behavior) to avoid incorrectly
 eliminating frames passed to external control flow or dialect operations.</p></li>

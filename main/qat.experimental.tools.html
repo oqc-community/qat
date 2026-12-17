@@ -6,7 +6,7 @@
   <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>qat.experimental.tools package &mdash; qat-compiler 3.0.0.post483.dev20261217130049 documentation</title>
+  <title>qat.experimental.tools package &mdash; qat-compiler 3.0.0.post484.dev20261217130057 documentation</title>
       <link rel="stylesheet" type="text/css" href="_static/pygments.css?v=bb4b49ea" />
       <link rel="stylesheet" type="text/css" href="_static/css/theme.css?v=9edc463e" />
       <link rel="stylesheet" type="text/css" href="_static/graphviz.css?v=4ae1632d" />
@@ -727,7 +727,7 @@
 <dl class="py class">
 <dt class="sig sig-object py" id="qat.experimental.tools.ResourceKind">
 <em class="property"><span class="k"><span class="pre">class</span></span><span class="w"> </span></em><span class="sig-name descname"><span class="pre">ResourceKind</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="o"><span class="pre">*</span></span><span class="n"><span class="pre">values</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#qat.experimental.tools.ResourceKind" title="Link to this definition"></a></dt>
-<dd><p>Bases: <code class="xref py py-class docutils literal notranslate"><span class="pre">str</span></code>, <code class="xref py py-class docutils literal notranslate"><span class="pre">Enum</span></code></p>
+<dd><p>Bases: <code class="xref py py-class docutils literal notranslate"><span class="pre">StrEnum</span></code></p>
 <p>The two resource kinds that can be plotted.</p>
 <dl class="py attribute">
 <dt class="sig sig-object py" id="qat.experimental.tools.ResourceKind.FRAME">
@@ -886,6 +886,24 @@ update its state, and append intervals through this API.</p>
 </dl>
 </dd></dl>
 
+<dl class="py method">
+<dt class="sig sig-object py" id="qat.experimental.tools.ScheduleTracker.move_to">
+<span class="sig-name descname"><span class="pre">move_to</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">time</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#qat.experimental.tools.ScheduleTracker.move_to" title="Link to this definition"></a></dt>
+<dd><p>Move the selected resource to <code class="docutils literal notranslate"><span class="pre">time</span></code> without recording an event.</p>
+<p>Use this to place operations that overlap on one resource, such as the lanes of a
+parallel region: move back to the region’s start for each lane. If the resource’s
+frequency modulates its signal, the phase moves with the time, as in
+<a class="reference internal" href="#qat.experimental.tools.ScheduleTracker.advance" title="qat.experimental.tools.ScheduleTracker.advance"><code class="xref py py-meth docutils literal notranslate"><span class="pre">advance()</span></code></a>.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="target" id="qat.experimental.tools.ScheduleTracker.move_to.params.time"></span><strong>time</strong><a class="paramlink headerlink reference internal" href="#qat.experimental.tools.ScheduleTracker.move_to.params.time">¶</a> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">Real</span></code></span>) – The new time, in the resource’s native unit.</p>
+</dd>
+<dt class="field-even">Return type<span class="colon">:</span></dt>
+<dd class="field-even"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-obj docutils literal notranslate"><span class="pre">None</span></code></span></p>
+</dd>
+</dl>
+</dd></dl>
+
 <dl class="py property">
 <dt class="sig sig-object py" id="qat.experimental.tools.ScheduleTracker.phase">
 <em class="property"><span class="k"><span class="pre">property</span></span><span class="w"> </span></em><span class="sig-name descname"><span class="pre">phase</span></span><em class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="pre">float</span></em><a class="headerlink" href="#qat.experimental.tools.ScheduleTracker.phase" title="Link to this definition"></a></dt>
@@ -1029,6 +1047,12 @@ samples. The phase remains available as event metadata when disabled.</p></li>
 </dd></dl>
 
 <dl class="py property">
+<dt class="sig sig-object py" id="qat.experimental.tools.ScheduleTracker.time">
+<em class="property"><span class="k"><span class="pre">property</span></span><span class="w"> </span></em><span class="sig-name descname"><span class="pre">time</span></span><em class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="pre">float</span></em><a class="headerlink" href="#qat.experimental.tools.ScheduleTracker.time" title="Link to this definition"></a></dt>
+<dd><p>Return the selected resource’s current time.</p>
+</dd></dl>
+
+<dl class="py property">
 <dt class="sig sig-object py" id="qat.experimental.tools.ScheduleTracker.timelines">
 <em class="property"><span class="k"><span class="pre">property</span></span><span class="w"> </span></em><span class="sig-name descname"><span class="pre">timelines</span></span><em class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="pre">dict</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">tuple</span><span class="p"><span class="pre">[</span></span><a class="reference internal" href="qat.experimental.tools.schedule.tracker.html#qat.experimental.tools.schedule.tracker.ScheduleEvent" title="qat.experimental.tools.schedule.tracker.ScheduleEvent"><span class="pre">ScheduleEvent</span></a><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="p"><span class="pre">...</span></span><span class="p"><span class="pre">]</span></span><span class="p"><span class="pre">]</span></span></em><a class="headerlink" href="#qat.experimental.tools.ScheduleTracker.timelines" title="Link to this definition"></a></dt>
 <dd><p>Return recorded events grouped by resource.</p>
@@ -1120,6 +1144,7 @@ tracked resource.</p>
 <li class="toctree-l3"><a class="reference internal" href="qat.experimental.tools.schedule.html#qat.experimental.tools.schedule.ScheduleTracker.amplitude"><code class="docutils literal notranslate"><span class="pre">ScheduleTracker.amplitude</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="qat.experimental.tools.schedule.html#qat.experimental.tools.schedule.ScheduleTracker.frequency"><code class="docutils literal notranslate"><span class="pre">ScheduleTracker.frequency</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="qat.experimental.tools.schedule.html#qat.experimental.tools.schedule.ScheduleTracker.mark"><code class="docutils literal notranslate"><span class="pre">ScheduleTracker.mark()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="qat.experimental.tools.schedule.html#qat.experimental.tools.schedule.ScheduleTracker.move_to"><code class="docutils literal notranslate"><span class="pre">ScheduleTracker.move_to()</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="qat.experimental.tools.schedule.html#qat.experimental.tools.schedule.ScheduleTracker.phase"><code class="docutils literal notranslate"><span class="pre">ScheduleTracker.phase</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="qat.experimental.tools.schedule.html#qat.experimental.tools.schedule.ScheduleTracker.pulse"><code class="docutils literal notranslate"><span class="pre">ScheduleTracker.pulse()</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="qat.experimental.tools.schedule.html#qat.experimental.tools.schedule.ScheduleTracker.records"><code class="docutils literal notranslate"><span class="pre">ScheduleTracker.records</span></code></a></li>
@@ -1133,6 +1158,7 @@ tracked resource.</p>
 <li class="toctree-l3"><a class="reference internal" href="qat.experimental.tools.schedule.html#qat.experimental.tools.schedule.ScheduleTracker.set_phase"><code class="docutils literal notranslate"><span class="pre">ScheduleTracker.set_phase()</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="qat.experimental.tools.schedule.html#qat.experimental.tools.schedule.ScheduleTracker.shift_phase"><code class="docutils literal notranslate"><span class="pre">ScheduleTracker.shift_phase()</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="qat.experimental.tools.schedule.html#qat.experimental.tools.schedule.ScheduleTracker.synchronise"><code class="docutils literal notranslate"><span class="pre">ScheduleTracker.synchronise()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="qat.experimental.tools.schedule.html#qat.experimental.tools.schedule.ScheduleTracker.time"><code class="docutils literal notranslate"><span class="pre">ScheduleTracker.time</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="qat.experimental.tools.schedule.html#qat.experimental.tools.schedule.ScheduleTracker.timelines"><code class="docutils literal notranslate"><span class="pre">ScheduleTracker.timelines</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="qat.experimental.tools.schedule.html#qat.experimental.tools.schedule.ScheduleTracker.wait"><code class="docutils literal notranslate"><span class="pre">ScheduleTracker.wait()</span></code></a></li>
 </ul>

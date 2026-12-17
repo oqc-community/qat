@@ -6,7 +6,7 @@
   <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>qat.experimental.dialect.pulse.ir.schedule module &mdash; qat-compiler 3.0.0.post483.dev20261217130049 documentation</title>
+  <title>qat.experimental.dialect.pulse.ir.schedule module &mdash; qat-compiler 3.0.0.post484.dev20261217130057 documentation</title>
       <link rel="stylesheet" type="text/css" href="_static/pygments.css?v=bb4b49ea" />
       <link rel="stylesheet" type="text/css" href="_static/css/theme.css?v=9edc463e" />
       <link rel="stylesheet" type="text/css" href="_static/graphviz.css?v=4ae1632d" />
@@ -751,8 +751,8 @@ the configurable <code class="docutils literal notranslate"><span class="pre">ti
 <span class="sig-name descname"><span class="pre">build_pulse_schedule</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">module</span></span></em>, <em class="sig-param"><span class="keyword-only-separator o"><abbr title="Keyword-only parameters separator (PEP 3102)"><span class="pre">*</span></abbr></span></em>, <em class="sig-param"><span class="n"><span class="pre">sample_time_ps</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">1000</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">time_unit</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">'s'</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#qat.experimental.dialect.pulse.ir.schedule.build_pulse_schedule" title="Link to this definition"></a></dt>
 <dd><p>Walk a Pulse module and record one execution of its entry-block schedule.</p>
 <p>A canonical top-level static <code class="docutils literal notranslate"><span class="pre">scf.for</span></code> shot loop is visualised once without
-modifying the input IR. Other region-bearing operations and nested control flow are
-rejected.</p>
+modifying the input IR. <code class="docutils literal notranslate"><span class="pre">pulse.parallel</span></code> regions are allowed, at the top level and in
+the shot loop; other region-bearing operations and nested control flow are rejected.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Parameters<span class="colon">:</span></dt>
 <dd class="field-odd"><ul class="simple">
