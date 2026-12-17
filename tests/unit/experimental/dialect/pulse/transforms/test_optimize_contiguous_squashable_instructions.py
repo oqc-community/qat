@@ -21,10 +21,12 @@ from qat.experimental.dialect.pulse.ir.ops import (
     ConstantOp,
     CreateFrameOp,
     GaussianWaveformOp,
+    ParallelOp,
     PhaseSetOp,
     PhaseShiftOp,
     PulseOp,
     WaitOp,
+    YieldOp,
 )
 from qat.experimental.dialect.pulse.transforms.optimize_contiguous_squashable_instructions import (  # noqa: E501
     ApplySquashContiguousOptimizations,
@@ -1060,6 +1062,85 @@ class TestFoldContiguousWaits:
 
         assert len(wait_ops_after) == 3
         assert len(add_ops_after) == 2
+
+
+class TestParallelRegion:
+    """Tests squashing waits in and around a ``pulse.parallel`` region."""
+
+    def test_folds_two_waits_on_one_lane(self):
+        """Two waits on one lane fold into one, and the addition goes before the region, so
+        the region still verifies."""
+
+        frequency = ConstantOp(FrequencyAttr(6.8e9))
+        frame = CreateFrameOp(frequency, StringAttr("measure"))
+        wf_ops, waveform = _build_waveform_ops()
+        dur1 = ConstantOp(TimeAttr(1.0e3))
+        dur2 = ConstantOp(TimeAttr(2.0e3))
+        acquire_duration = _build_acquire_ops()
+        parallel = ParallelOp(frame.result, 2)
+        lane_0, lane_1 = parallel.lanes
+        wait_op1 = WaitOp(lane_1, dur1.result)
+        wait_op2 = WaitOp(wait_op1.result, dur2.result)
+        parallel.body.block.add_ops(
+            [
+                PulseOp(lane_0, waveform.result),
+                wait_op1,
+                wait_op2,
+                AcquireOp(wait_op2.result, acquire_duration.result),
+                YieldOp(),
+            ]
+        )
+        module = ModuleOp(
+            [frequency, frame, *wf_ops, dur1, dur2, acquire_duration, parallel]
+        )
+
+        ApplySquashContiguousOptimizations().apply(Context(), module)
+        module.verify()
+
+        [wait_op] = _wait_ops(module)
+        assert wait_op.parent_op() is parallel
+        assert wait_op.frame is lane_1
+        [add_op] = _add_ops(module)
+        assert wait_op.duration is add_op.result
+        assert add_op.parent_block() is parallel.parent_block()
+        assert add_op.is_before_in_block(parallel)
+        assert set(add_op.operands) == {dur1.result, dur2.result}
+
+    @pytest.mark.parametrize("outer_wait", ["before", "after"])
+    def test_does_not_fold_across_region_boundary(self, outer_wait):
+        """A wait outside the region does not fold with a wait at the edge of a lane."""
+
+        frequency = ConstantOp(FrequencyAttr(6.8e9))
+        frame = CreateFrameOp(frequency, StringAttr("measure"))
+        duration = ConstantOp(TimeAttr(1.0e3))
+        acquire_duration = _build_acquire_ops()
+        ops = [frequency, frame, duration, acquire_duration]
+
+        region_frame = frame.result
+        if outer_wait == "before":
+            before = WaitOp(frame.result, duration.result)
+            ops.append(before)
+            region_frame = before.result
+
+        parallel = ParallelOp(region_frame, 1)
+        [lane] = parallel.lanes
+        if outer_wait == "before":
+            first = WaitOp(lane, duration.result)
+            inner_ops = [first, AcquireOp(first.result, acquire_duration.result)]
+        else:
+            acquire = AcquireOp(lane, acquire_duration.result)
+            inner_ops = [acquire, WaitOp(acquire.frame_result, duration.result)]
+        parallel.body.block.add_ops([*inner_ops, YieldOp()])
+        ops.append(parallel)
+        if outer_wait == "after":
+            ops.append(WaitOp(parallel.frame_result, duration.result))
+        module = ModuleOp(ops)
+
+        ApplySquashContiguousOptimizations().apply(Context(), module)
+        module.verify()
+
+        assert len(_wait_ops(module)) == 2
+        assert not _add_ops(module)
 
 
 class TestRandomizedInterleaving:

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from xdsl.dialects import arith
 from xdsl.dialects.builtin import IndexType, StringAttr
+from xdsl.dialects.func import ReturnOp
 from xdsl.dialects.scf import ForOp
 from xdsl.ir import Block
 
@@ -15,6 +16,7 @@ from qat.experimental.dialect.pulse.ir import (
     ConstantOp,
     CreateFrameOp,
     FrequencyAttr,
+    ParallelOp,
     PhaseAttr,
     PhaseSetOp,
     PhaseShiftOp,
@@ -26,11 +28,13 @@ from qat.experimental.dialect.pulse.ir import (
     SynchronizeOp,
     TimeAttr,
     WaitOp,
+    YieldOp,
 )
 from qat.experimental.dialect.pulse.transforms.dead_frame_elimination import (
     DeadFrameEliminationPass,
 )
 
+from tests.unit.experimental.dialect.pulse.helpers import build_readout_program
 from tests.unit.utils.ir import (
     build_module_from_ops,
     create_context,
@@ -562,3 +566,52 @@ class TestDeadFrameEliminationPass:
         # Verify scf.for is still present
         for_loops = get_operations_with_type(module, ForOp)
         assert len(for_loops) == 1, "Expected scf.for to be preserved"
+
+
+class TestDeadFrameEliminationWithParallelRegion:
+    """Tests that dead-frame elimination looks inside ``pulse.parallel`` regions."""
+
+    def test_keeps_frame_used_only_in_region(self, caplog):
+        """A frame whose only pulse and acquisition are in a region is kept, with no warning
+        about unsupported operations.
+
+        The pulse makes the lineage live before any warning, so only
+        ``test_erases_dead_region_as_a_whole`` shows ``pulse.parallel`` is classified.
+        """
+
+        module, parallel = build_readout_program()
+
+        with caplog.at_level("WARNING"):
+            DeadFrameEliminationPass().apply(_CONTEXT, module)
+        module.verify()
+
+        assert len(get_operations_with_type(module, CreateFrameOp)) == 1
+        assert get_operations_with_type(module, ParallelOp) == [parallel]
+        assert len(get_operations_with_type(module, PulseOp)) == 1
+        assert len(get_operations_with_type(module, AcquireOp)) == 1
+        assert not [record for record in caplog.records if record.name == "purr"]
+
+    def test_erases_dead_region_as_a_whole(self, caplog):
+        """A region that only waits, on a frame with no other use, is erased with the frame,
+        and logs no warning."""
+
+        freq = ConstantOp(FrequencyAttr(6.8e9))
+        frame = CreateFrameOp(freq, StringAttr("q0_measure"))
+        delay = ConstantOp(TimeAttr(240_000))
+        parallel = ParallelOp(frame.result, 2)
+        lane_0, lane_1 = parallel.lanes
+        first_wait = WaitOp(lane_1, delay)
+        parallel.body.block.add_ops(
+            [WaitOp(lane_0, delay), first_wait, WaitOp(first_wait.result, delay), YieldOp()]
+        )
+        after = WaitOp(parallel.frame_result, delay)
+        module = build_module_from_ops([freq, frame, delay, parallel, after, ReturnOp()])
+
+        with caplog.at_level("WARNING"):
+            DeadFrameEliminationPass().apply(_CONTEXT, module)
+        module.verify()
+
+        assert not get_operations_with_type(module, CreateFrameOp)
+        assert not get_operations_with_type(module, ParallelOp)
+        assert not get_operations_with_type(module, WaitOp)
+        assert not [record for record in caplog.records if record.name == "purr"]

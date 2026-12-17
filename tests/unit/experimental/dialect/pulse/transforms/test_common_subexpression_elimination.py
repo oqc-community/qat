@@ -14,13 +14,16 @@ from xdsl.irdl import IRDLOperation, irdl_op_definition, operand_def, result_def
 from xdsl.transforms.common_subexpression_elimination import CommonSubexpressionElimination
 
 from qat.experimental.dialect.pulse.ir import (
+    AcquireOp,
     AddOp,
     AmplitudeAttr,
     AmplitudeType,
     ConstantOp,
     FrequencyType,
     MixOp,
+    ParallelOp,
     Pulse,
+    PulseOp,
     ScaleOp,
     SubOp,
     TimeAttr,
@@ -28,6 +31,7 @@ from qat.experimental.dialect.pulse.ir import (
     WaveformType,
 )
 
+from tests.unit.experimental.dialect.pulse.helpers import build_readout_program
 from tests.unit.utils.ir import (
     build_module_from_ops,
     create_context,
@@ -249,3 +253,19 @@ class TestNonPureOps:
         module = _run_cse([first, second])
 
         assert len(get_operations_with_type(module, _ProducerOp)) == 2
+
+
+class TestParallelRegion:
+    """Tests CSE on a program with a ``pulse.parallel`` read-out region."""
+
+    def test_region_and_its_operations_are_kept(self):
+        """The region has side effects, so CSE keeps it, its pulse and its acquisition."""
+
+        module, parallel = build_readout_program()
+
+        CommonSubexpressionElimination().apply(_CONTEXT, module)
+        module.verify()
+
+        assert get_operations_with_type(module, ParallelOp) == [parallel]
+        assert len(get_operations_with_type(module, PulseOp)) == 1
+        assert len(get_operations_with_type(module, AcquireOp)) == 1

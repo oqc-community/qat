@@ -5,6 +5,7 @@ import pytest
 from xdsl.context import Context
 from xdsl.dialects.arith import ConstantOp as ArithConstantOp
 from xdsl.dialects.builtin import BoolAttr, StringAttr, i1
+from xdsl.dialects.func import ReturnOp
 from xdsl.dialects.scf import IfOp
 from xdsl.ir import Block, Region
 
@@ -20,6 +21,7 @@ from qat.experimental.dialect.pulse.transforms.granularity_sanitisation import (
 )
 from qat.experimental.system_data.pulse.constraints import PulseLevelConstraints
 
+from tests.unit.experimental.dialect.pulse.helpers import build_readout_region
 from tests.unit.utils.ir import build_module_from_ops
 
 
@@ -280,3 +282,40 @@ class TestGranularitySanitisation:
 
         assert sanitised_time.literal_value == expected_time
         assert sanitised_time.literal_value > time_val
+
+
+class TestParallelRegion:
+    """Tests that granularity sanitisation applies inside a ``pulse.parallel`` region as it
+    does outside."""
+
+    def test_rounds_times_and_waveform_used_in_region(self) -> None:
+        """The waveform, wait and acquisition durations used in the region are rounded up to
+        the granularity."""
+
+        granularity = 2_000
+        frequency = ConstantOp(FrequencyAttr(6.8e9))
+        frame = CreateFrameOp(frequency, StringAttr("measure"))
+        waveform = ConstantOp(
+            SampledWaveformAttr(
+                np.ones(17, dtype=complex), TimeAttr(17_000), TimeAttr(1_000)
+            ),
+            WaveformType(),
+        )
+        delay = ConstantOp(TimeAttr(17_000), TimeType())
+        duration = ConstantOp(TimeAttr(33_000), TimeType())
+        parallel = build_readout_region(
+            frame.result, waveform.result, delay.result, duration.result, False
+        )
+        module = build_module_from_ops(
+            [frequency, frame, waveform, delay, duration, parallel, ReturnOp()]
+        )
+
+        ApplyGranularitySanitisation(constraints_with_granularity(granularity)).apply(
+            Context(), module
+        )
+        module.verify()
+
+        pulse, wait, acquire, _ = parallel.body.block.ops
+        assert pulse.waveform.owner.fold()[0].width.literal_value == 18_000
+        assert wait.duration.owner.fold()[0].literal_value == 18_000
+        assert acquire.duration.owner.fold()[0].literal_value == 34_000

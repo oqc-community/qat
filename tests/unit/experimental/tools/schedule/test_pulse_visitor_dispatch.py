@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 from xdsl.dialects import arith, scf
 from xdsl.dialects.builtin import IndexType, ModuleOp, StringAttr
-from xdsl.ir import Block
+from xdsl.ir import Block, Operation
 
 from qat.experimental.dialect.pulse.ir.attributes import (
     AmplitudeAttr,
@@ -23,6 +23,7 @@ from qat.experimental.dialect.pulse.ir.ops import (
     ConstantOp,
     CreateFrameOp,
     MixOp,
+    ParallelOp,
     PhaseOp,
     PhaseSetOp,
     PhaseShiftOp,
@@ -41,6 +42,11 @@ from qat.experimental.dialect.pulse.ir.schedule import (
 from qat.experimental.dialect.pulse.ir.types import WaveformType
 from qat.experimental.frontend.importer.pulse.builder import PulseKernelBuilder
 from qat.experimental.tools.schedule import ScheduleTracker
+
+from tests.unit.experimental.dialect.pulse.helpers import (
+    build_readout_region,
+    build_wait_region,
+)
 
 
 def test_pulse_schedule_visitor_dispatches_scheduling_operations(mocker):
@@ -802,3 +808,196 @@ def test_pulse_schedule_visitor_returns_none_for_dynamic_scalar(mocker):
     )
 
     assert PulseScheduleVisitor._scalar(object()) is None
+
+
+def _readout_schedule_ops(
+    pulse_width: int, delay: int, acquire_duration: int
+) -> tuple[list[Operation], ParallelOp]:
+    """Builds a frame that waits 80 ns, then plays a read-out region, then waits 40 ns."""
+
+    frequency = ConstantOp(FrequencyAttr(6.8e9))
+    frame = CreateFrameOp(frequency, StringAttr("q0_measure"))
+    width = ConstantOp(TimeAttr(pulse_width))
+    amplitude = ConstantOp(AmplitudeAttr(0.5))
+    waveform = SquareWaveformOp(width, amplitude)
+    lead = ConstantOp(TimeAttr(80_000))
+    delay_op = ConstantOp(TimeAttr(delay))
+    duration_op = ConstantOp(TimeAttr(acquire_duration))
+    tail = ConstantOp(TimeAttr(40_000))
+    lead_wait = WaitOp(frame.result, lead.result)
+    parallel = build_readout_region(
+        lead_wait.result, waveform.result, delay_op.result, duration_op.result, False
+    )
+    tail_wait = WaitOp(parallel.frame_result, tail.result)
+    ops = [frequency, frame, width, amplitude, waveform, lead, delay_op, duration_op, tail]
+    return [*ops, lead_wait, parallel, tail_wait], parallel
+
+
+def _intervals(schedule: ScheduleTracker, label: str) -> list[tuple[float, float]]:
+    """Returns the (start, end) of every event with ``label``, in the tracker's time
+    unit."""
+
+    return [(event.start, event.end) for event in schedule.records if event.label == label]
+
+
+def test_build_pulse_schedule_places_readout_lanes_from_region_start():
+    """The pulse starts at the region's start, and the acquisition starts after the wait on
+    its lane.
+
+    Both lanes are on the frame's own row.
+    """
+
+    ops, _ = _readout_schedule_ops(1_600_000, 240_000, 1_360_000)
+
+    schedule = build_pulse_schedule(ModuleOp(ops), time_unit="ns")
+
+    assert schedule.resources == ("q0_measure",)
+    np.testing.assert_allclose(_intervals(schedule, "pulse"), [(80, 1_680)])
+    np.testing.assert_allclose(_intervals(schedule, "acquire"), [(320, 1_680)])
+
+
+@pytest.mark.parametrize(
+    "pulse_width, acquire_duration, longest_lane",
+    [(1_600_000, 1_000_000, 1_600), (800_000, 1_360_000, 1_600)],
+    ids=["pulse-lane-longest", "acquire-lane-longest"],
+)
+def test_build_pulse_schedule_resumes_frame_after_longest_lane(
+    pulse_width, acquire_duration, longest_lane
+):
+    """The next event on the frame starts at the end of the longest lane."""
+
+    ops, _ = _readout_schedule_ops(pulse_width, 240_000, acquire_duration)
+
+    schedule = build_pulse_schedule(ModuleOp(ops), time_unit="ns")
+
+    tail_wait = schedule.timelines["q0_measure"][-1]
+    assert tail_wait.label == "wait"
+    assert tail_wait.start == pytest.approx(80 + longest_lane)
+    assert tail_wait.end == pytest.approx(80 + longest_lane + 40)
+
+
+def test_build_pulse_schedule_readout_region_matches_two_frame_readout():
+    """A read-out region gives each pulse and acquisition the same times as the same read-
+    out played on two frames of one port."""
+
+    region_ops, _ = _readout_schedule_ops(1_600_000, 240_000, 1_360_000)
+
+    frequency = ConstantOp(FrequencyAttr(6.8e9))
+    pulse_frame = CreateFrameOp(frequency, StringAttr("q0_measure"))
+    acquire_frame = CreateFrameOp(frequency, StringAttr("q0_measure"))
+    width = ConstantOp(TimeAttr(1_600_000))
+    amplitude = ConstantOp(AmplitudeAttr(0.5))
+    waveform = SquareWaveformOp(width, amplitude)
+    lead = ConstantOp(TimeAttr(80_000))
+    delay = ConstantOp(TimeAttr(240_000))
+    duration = ConstantOp(TimeAttr(1_360_000))
+    pulse_lead = WaitOp(pulse_frame, lead)
+    acquire_lead = WaitOp(acquire_frame, lead)
+    pulse = PulseOp(pulse_lead, waveform)
+    acquire_wait = WaitOp(acquire_lead, delay)
+    acquire = AcquireOp(acquire_wait, duration)
+    two_frame_ops = [
+        frequency,
+        pulse_frame,
+        acquire_frame,
+        width,
+        amplitude,
+        waveform,
+        lead,
+        delay,
+        duration,
+        pulse_lead,
+        acquire_lead,
+        pulse,
+        acquire_wait,
+        acquire,
+    ]
+
+    region_schedule = build_pulse_schedule(ModuleOp(region_ops), time_unit="ns")
+    two_frame_schedule = build_pulse_schedule(ModuleOp(two_frame_ops), time_unit="ns")
+
+    for label in ("pulse", "acquire"):
+        np.testing.assert_allclose(
+            _intervals(region_schedule, label), _intervals(two_frame_schedule, label)
+        )
+
+
+def test_build_pulse_schedule_accepts_readout_region_in_shot_loop():
+    """A read-out region in the shot loop's body is not treated as nested control flow."""
+
+    ops, parallel = _readout_schedule_ops(1_600_000, 240_000, 1_360_000)
+    index_type = IndexType()
+    lower = arith.ConstantOp.from_int_and_width(0, index_type)
+    upper = arith.ConstantOp.from_int_and_width(2, index_type)
+    step = arith.ConstantOp.from_int_and_width(1, index_type)
+    *setup, lead_wait, _, tail_wait = ops
+    loop = scf.ForOp(
+        lower,
+        upper,
+        step,
+        [],
+        Block(ops=[lead_wait, parallel, tail_wait, scf.YieldOp()], arg_types=[index_type]),
+    )
+
+    schedule = build_pulse_schedule(
+        ModuleOp([*setup, lower, upper, step, loop]), time_unit="ns"
+    )
+
+    np.testing.assert_allclose(_intervals(schedule, "pulse"), [(80, 1_680)])
+    np.testing.assert_allclose(_intervals(schedule, "acquire"), [(320, 1_680)])
+
+
+def test_build_pulse_schedule_still_rejects_two_top_level_loops():
+    """Allowing read-out regions does not let other region operations through."""
+
+    index_type = IndexType()
+    lower = arith.ConstantOp.from_int_and_width(0, index_type)
+    upper = arith.ConstantOp.from_int_and_width(2, index_type)
+    step = arith.ConstantOp.from_int_and_width(1, index_type)
+    loops = [
+        scf.ForOp(
+            lower, upper, step, [], Block(ops=[scf.YieldOp()], arg_types=[index_type])
+        )
+        for _ in range(2)
+    ]
+
+    with pytest.raises(ValueError, match="only one top-level static scf.for"):
+        build_pulse_schedule(ModuleOp([lower, upper, step, *loops]))
+
+
+@pytest.mark.parametrize(
+    "num_lanes, waits, region_waits, resume_at",
+    [
+        (
+            2,
+            [(0, 1_000), (1, 300), (0, 400), (1, 500)],
+            [(0, 1), (0, 0.3), (1, 1.4), (0.3, 0.8)],
+            1.4,
+        ),
+        (2, [(0, 700)], [(0, 0.7)], 0.7),
+        (1, [(0, 300), (0, 400)], [(0, 0.3), (0.3, 0.7)], 0.7),
+        (2, [], [], 0),
+    ],
+    ids=["interleaved-lanes", "empty-lane", "one-lane", "all-lanes-empty"],
+)
+def test_build_pulse_schedule_tracks_each_lane_separately(
+    num_lanes, waits, region_waits, resume_at
+):
+    """Each lane's ops follow on from that lane's previous op, even when lanes interleave in
+    block order, and the frame resumes at the end of the longest lane."""
+
+    frequency = ConstantOp(FrequencyAttr(6.8e9))
+    frame = CreateFrameOp(frequency, StringAttr("q0_measure"))
+    region_ops, parallel = build_wait_region(frame.result, num_lanes, waits)
+    tail = ConstantOp(TimeAttr(40_000))
+    tail_wait = WaitOp(parallel.frame_result, tail.result)
+
+    schedule = build_pulse_schedule(
+        ModuleOp([frequency, frame, *region_ops, tail, tail_wait]), time_unit="ns"
+    )
+
+    *lane_waits, resumed = _intervals(schedule, "wait")
+    np.testing.assert_allclose(
+        np.reshape(lane_waits, (-1, 2)), np.reshape(region_waits, (-1, 2))
+    )
+    np.testing.assert_allclose(resumed, (resume_at, resume_at + 40))

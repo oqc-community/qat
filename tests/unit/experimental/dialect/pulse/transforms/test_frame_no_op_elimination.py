@@ -15,15 +15,18 @@ from qat.experimental.dialect.pulse.ir import (
     ConstantOp,
     CreateFrameOp,
     FrequencyAttr,
+    ParallelOp,
     PhaseAttr,
     PhaseShiftOp,
     PhaseType,
     Pulse,
+    PulseOp,
     TimeAttr,
     TimeType,
     WaitOp,
 )
 
+from tests.unit.experimental.dialect.pulse.helpers import build_readout_program
 from tests.unit.utils.ir import (
     build_module_from_ops,
     create_context,
@@ -269,3 +272,32 @@ class TestWaitElimination:
         wait_ops = get_operations_with_type(module, WaitOp)
         assert len(wait_ops) == 0, f"Expected no WaitOps, but found {len(wait_ops)}"
         assert acquire_op.frame is frame.result
+
+
+class TestParallelRegion:
+    """Tests canonicalization of a ``pulse.parallel`` read-out region."""
+
+    def test_canonicalization_keeps_region(self):
+        """The region, its pulse and its acquisition are kept, and still verify."""
+
+        module, parallel = build_readout_program()
+
+        CanonicalizePass().apply(_CONTEXT, module)
+        module.verify()
+
+        assert get_operations_with_type(module, ParallelOp) == [parallel]
+        assert len(get_operations_with_type(module, PulseOp)) == 1
+        assert len(get_operations_with_type(module, AcquireOp)) == 1
+
+    def test_canonicalization_with_zero_wait_in_lane_is_eliminated(self):
+        """A zero wait in a lane is removed as it is outside a region, and the acquisition
+        then acts on the lane itself."""
+
+        module, parallel = build_readout_program(delay=0)
+
+        CanonicalizePass().apply(_CONTEXT, module)
+        module.verify()
+
+        assert not get_operations_with_type(module, WaitOp)
+        [acquire] = get_operations_with_type(module, AcquireOp)
+        assert acquire.frame is parallel.lanes[1]

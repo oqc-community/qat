@@ -18,12 +18,15 @@ Some things that are tested are:
 * Synchronizing unknowns cause them to become known relative to each other, allowing us to
   resolve subsequent synchronizes between them to constants.
 * Block argument frames are treated as unknowns.
+* A ``pulse.parallel`` region advances its frame by its longest lane, pads its other lanes
+  to that length, and leaves other frames' timing known.
 """
 
 import numpy as np
 import pytest
 from xdsl.dialects.arith import ConstantOp as ArithConstantOp
 from xdsl.dialects.builtin import IntegerAttr, ModuleOp, StringAttr, i32
+from xdsl.dialects.func import ReturnOp
 from xdsl.dialects.scf import ForOp, YieldOp
 from xdsl.ir import Block, Operation, Region, SSAValue
 from xdsl.irdl import (
@@ -45,6 +48,7 @@ from qat.experimental.dialect.pulse.ir import (
     FrameType,
     FrequencyAttr,
     MaxTimeOp,
+    ParallelOp,
     PhaseAttr,
     PhaseSetOp,
     PhaseShiftOp,
@@ -58,6 +62,7 @@ from qat.experimental.dialect.pulse.ir import (
     TimeType,
     WaitOp,
     WaveformType,
+    YieldOp as PulseYieldOp,
 )
 from qat.experimental.dialect.pulse.transforms.timeline_normalization import (
     TimelineNormalization,
@@ -65,6 +70,10 @@ from qat.experimental.dialect.pulse.transforms.timeline_normalization import (
     _TimeExpression,
 )
 
+from tests.unit.experimental.dialect.pulse.helpers import (
+    build_readout_region,
+    build_wait_region,
+)
 from tests.unit.utils.ir import (
     build_module_from_ops,
     build_module_with_arguments,
@@ -162,7 +171,7 @@ class TestTimelineNormalizationWithKeyOperations:
         ]
         monkeypatch.setattr(
             TimelineNormalization,
-            "_get_synchronize_candidates",
+            "_get_candidates",
             lambda self, operation: candidates,
         )
 
@@ -1273,6 +1282,322 @@ class TestTimelineNormalizationWithUnknowns:
         assert wait_op.duration.owner == time_op
 
 
+_READOUT_LANES = pytest.mark.parametrize(
+    "pulse_width, delay, acquire_duration, longest_lane",
+    [
+        (1_600_000, 240_000, 1_000_000, 1_600_000),
+        (800_000, 240_000, 1_360_000, 1_600_000),
+        (800_000, 240_000, 400_000, 800_000),
+    ],
+    ids=["pulse-lane-longest", "acquire-lane-longest", "shorter-region"],
+)
+
+
+# Lane layouts as (number of lanes, [(lane, wait duration), ...] in block order), with the
+# longest lane's duration.
+_LANE_LAYOUTS = pytest.mark.parametrize(
+    "num_lanes, waits, longest_lane",
+    [
+        (2, [(0, 1_000), (1, 300), (0, 400), (1, 500)], 1_400),
+        (2, [(0, 700)], 700),
+        (1, [(0, 300), (0, 400)], 700),
+        (2, [], 0),
+    ],
+    ids=["interleaved-lanes", "empty-lane", "one-lane", "all-lanes-empty"],
+)
+
+
+def _readout_ops(
+    frame: SSAValue, pulse_width: int, delay: int, acquire_duration: int
+) -> tuple[list[Operation], ParallelOp]:
+    """Builds the constants, waveform and read-out region on a frame."""
+
+    width_op = ConstantOp(TimeAttr(pulse_width))
+    amp_op = ConstantOp(AmplitudeAttr(0.5))
+    square_op = SquareWaveformOp(width_op.result, amp_op.result)
+    delay_op = ConstantOp(TimeAttr(delay))
+    duration_op = ConstantOp(TimeAttr(acquire_duration))
+    parallel = build_readout_region(
+        frame, square_op.result, delay_op.result, duration_op.result, False
+    )
+    return [width_op, amp_op, square_op, delay_op, duration_op, parallel], parallel
+
+
+def _constant_time(value: SSAValue) -> int:
+    """Returns the time held by a constant op's result."""
+
+    assert isinstance(value.owner, ConstantOp)
+    return value.owner.value.value.data
+
+
+def _lane_lengths(parallel: ParallelOp) -> list[int]:
+    """Returns how long each lane of a region lasts, adding up the constant durations of the
+    ops along it."""
+
+    lengths = []
+    for lane in parallel.lanes:
+        length = 0
+        for op in _track_lineage_of_frame(lane):
+            if isinstance(op, PulseOp):
+                length += _constant_time(op.waveform.owner.width)
+            elif isinstance(op, AcquireOp | WaitOp):
+                length += _constant_time(op.duration)
+        lengths.append(length)
+    return lengths
+
+
+class TestTimelineNormalizationWithParallelRegion:
+    """Tests that a ``pulse.parallel`` region advances its frame by its longest lane, pads
+    its other lanes to that length, and leaves other frames alone."""
+
+    @_READOUT_LANES
+    def test_sync_after_region_waits_for_longest_lane(
+        self, pulse_width, delay, acquire_duration, longest_lane
+    ):
+        """A sync between the region's frame and an idle frame resolves to a wait on the
+        idle frame that lasts as long as the longest lane."""
+
+        ops, frames = _make_block_with_frames(2)
+        readout_ops, parallel = _readout_ops(
+            frames[0], pulse_width, delay, acquire_duration
+        )
+        sync_op = SynchronizeOp(parallel.frame_result, frames[1])
+        module_op = build_module_from_ops(ops + readout_ops + [sync_op, ReturnOp()])
+
+        TimelineNormalization().apply(_CONTEXT, module_op)
+        CanonicalizePass().apply(_CONTEXT, module_op)
+        module_op.verify()
+
+        assert not _get_ops_of_types(module_op, SynchronizeOp)[SynchronizeOp]
+        [wait_op] = [
+            op
+            for op in _get_ops_of_types(module_op, WaitOp)[WaitOp]
+            if op.parent_op() is not parallel
+        ]
+        assert wait_op.frame == frames[1]
+        assert _constant_time(wait_op.duration) == longest_lane
+
+    @_READOUT_LANES
+    def test_parent_advances_by_longest_lane(
+        self, pulse_width, delay, acquire_duration, longest_lane
+    ):
+        """When the other frame is busy for longer, the region's frame waits for the
+        difference, so its own time after the region is the longest lane."""
+
+        other_time = 2_400_000
+        ops, frames = _make_block_with_frames(2)
+        readout_ops, parallel = _readout_ops(
+            frames[0], pulse_width, delay, acquire_duration
+        )
+        other_wait_time = ConstantOp(TimeAttr(other_time))
+        other_wait = WaitOp(frames[1], other_wait_time.result)
+        sync_op = SynchronizeOp(parallel.frame_result, other_wait.result)
+        module_op = build_module_from_ops(
+            ops + readout_ops + [other_wait_time, other_wait, sync_op, ReturnOp()]
+        )
+
+        TimelineNormalization().apply(_CONTEXT, module_op)
+        CanonicalizePass().apply(_CONTEXT, module_op)
+        module_op.verify()
+
+        [wait_op] = [
+            op
+            for op in _get_ops_of_types(module_op, WaitOp)[WaitOp]
+            if op.frame == parallel.frame_result
+        ]
+        assert _constant_time(wait_op.duration) == other_time - longest_lane
+
+    def test_parent_keeps_its_time_domain(self):
+        """Frames from block arguments share a domain only after a sync.
+
+        A region on one of them keeps that domain, so a later sync between them still
+        resolves.
+        """
+
+        module_op, (frame_0, frame_1), builder = build_module_with_arguments(
+            FrameType("port0"), FrameType("port1")
+        )
+        first_sync = builder.insert(SynchronizeOp(frame_0, frame_1))
+        readout_ops, parallel = _readout_ops(
+            first_sync.results[0], 1_600_000, 240_000, 1_000_000
+        )
+        for op in readout_ops:
+            builder.insert(op)
+        builder.insert(SynchronizeOp(parallel.frame_result, first_sync.results[1]))
+        builder.insert(ReturnOp())
+
+        TimelineNormalization().apply(_CONTEXT, module_op)
+        CanonicalizePass().apply(_CONTEXT, module_op)
+        module_op.verify()
+
+        assert _get_ops_of_types(module_op, SynchronizeOp)[SynchronizeOp] == [first_sync]
+        waits = [
+            op
+            for op in _get_ops_of_types(module_op, WaitOp)[WaitOp]
+            if op.frame == first_sync.results[1]
+        ]
+        assert len(waits) == 1
+        assert _constant_time(waits[0].duration) == 1_600_000
+
+    def test_region_does_not_stop_syncs_between_other_frames(self):
+        """A region on one frame leaves the timing of other frames known, so a sync between
+        them after the region resolves."""
+
+        ops, frames = _make_block_with_frames(3)
+        time_op = ConstantOp(TimeAttr(64_000))
+        wait_op = WaitOp(frames[1], time_op.result)
+        readout_ops, _ = _readout_ops(frames[2], 1_600_000, 240_000, 1_000_000)
+        sync_op = SynchronizeOp(frames[0], wait_op.result)
+        module_op = build_module_from_ops(
+            ops + [time_op, wait_op] + readout_ops + [sync_op, ReturnOp()]
+        )
+
+        TimelineNormalization().apply(_CONTEXT, module_op)
+        module_op.verify()
+
+        assert not _get_ops_of_types(module_op, SynchronizeOp)[SynchronizeOp]
+        [new_wait] = [
+            op
+            for op in _get_ops_of_types(module_op, WaitOp)[WaitOp]
+            if op.frame == frames[0]
+        ]
+        assert new_wait.duration == time_op.result
+
+    def test_unknown_pulse_length_in_region_leaves_sync_unresolved(self):
+        """A pulse of unknown length in a lane makes the frame's time unknown after the
+        region, as it does outside one."""
+
+        ops, frames = _make_block_with_frames(2)
+        time_op = ConstantOp(TimeAttr(64_000))
+        amp_op = ConstantOp(AmplitudeAttr(1.0))
+        square_op = SquareWaveformOp(time_op.result, amp_op.result)
+        square_op_2 = SquareWaveformOp(time_op.result, amp_op.result)
+        waveform_op = AddOp(square_op.result, square_op_2.result, WaveformType())
+        parallel = build_readout_region(
+            frames[0], waveform_op.result, time_op.result, time_op.result, False
+        )
+        sync_op = SynchronizeOp(parallel.frame_result, frames[1])
+        module_op = build_module_from_ops(
+            ops
+            + [time_op, amp_op, square_op, square_op_2, waveform_op, parallel]
+            + [sync_op, ReturnOp()]
+        )
+
+        TimelineNormalization().apply(_CONTEXT, module_op)
+
+        assert _get_ops_of_types(module_op, SynchronizeOp)[SynchronizeOp] == [sync_op]
+
+    @_LANE_LAYOUTS
+    def test_lane_layouts_advance_by_longest_lane(self, num_lanes, waits, longest_lane):
+        """Lanes whose ops interleave in block order, empty lanes and a single lane all
+        advance the frame by the longest lane."""
+
+        ops, frames = _make_block_with_frames(2)
+        region_ops, parallel = build_wait_region(frames[0], num_lanes, waits)
+        sync_op = SynchronizeOp(parallel.frame_result, frames[1])
+        module_op = build_module_from_ops(ops + region_ops + [sync_op, ReturnOp()])
+
+        TimelineNormalization().apply(_CONTEXT, module_op)
+        CanonicalizePass().apply(_CONTEXT, module_op)
+        module_op.verify()
+
+        assert not _get_ops_of_types(module_op, SynchronizeOp)[SynchronizeOp]
+        other_waits = [
+            op
+            for op in _get_ops_of_types(module_op, WaitOp)[WaitOp]
+            if op.frame == frames[1]
+        ]
+        assert [_constant_time(op.duration) for op in other_waits] == (
+            [longest_lane] if longest_lane else []
+        )
+
+    @_READOUT_LANES
+    def test_readout_lanes_are_padded_to_longest_lane(
+        self, pulse_width, delay, acquire_duration, longest_lane
+    ):
+        """The shorter lane of a read-out region waits at its end, so both lanes last as
+        long as the longest lane."""
+
+        ops, frames = _make_block_with_frames(1)
+        readout_ops, parallel = _readout_ops(
+            frames[0], pulse_width, delay, acquire_duration
+        )
+        module_op = build_module_from_ops(ops + readout_ops + [ReturnOp()])
+
+        TimelineNormalization().apply(_CONTEXT, module_op)
+        CanonicalizePass().apply(_CONTEXT, module_op)
+        module_op.verify()
+
+        assert _lane_lengths(parallel) == [longest_lane, longest_lane]
+        assert parallel.body.block.last_op.name == "pulse.yield"
+
+    @_LANE_LAYOUTS
+    def test_lane_layouts_are_padded_to_longest_lane(self, num_lanes, waits, longest_lane):
+        """Interleaved lanes, empty lanes and a single lane are all padded to the longest
+        lane, and lanes that are already that long get no wait."""
+
+        ops, frames = _make_block_with_frames(1)
+        region_ops, parallel = build_wait_region(frames[0], num_lanes, waits)
+        module_op = build_module_from_ops(ops + region_ops + [ReturnOp()])
+        lengths_before = [
+            sum(duration for lane, duration in waits if lane == i) for i in range(num_lanes)
+        ]
+        num_padded = sum(length < longest_lane for length in lengths_before)
+
+        TimelineNormalization().apply(_CONTEXT, module_op)
+        CanonicalizePass().apply(_CONTEXT, module_op)
+        module_op.verify()
+
+        assert _lane_lengths(parallel) == [longest_lane] * num_lanes
+        num_waits = len(_get_ops_of_types(parallel, WaitOp)[WaitOp])
+        assert num_waits == len(waits) + num_padded
+
+    def test_unknown_pulse_length_in_region_does_not_pad_lanes(self):
+        """A pulse of unknown length means the longest lane is unknown, so no lane is
+        padded."""
+
+        ops, frames = _make_block_with_frames(1)
+        time_op = ConstantOp(TimeAttr(64_000))
+        amp_op = ConstantOp(AmplitudeAttr(1.0))
+        square_op = SquareWaveformOp(time_op.result, amp_op.result)
+        square_op_2 = SquareWaveformOp(time_op.result, amp_op.result)
+        waveform_op = AddOp(square_op.result, square_op_2.result, WaveformType())
+        parallel = build_readout_region(
+            frames[0], waveform_op.result, time_op.result, time_op.result, False
+        )
+        region_ops = list(parallel.body.block.ops)
+        module_op = build_module_from_ops(
+            ops
+            + [time_op, amp_op, square_op, square_op_2, waveform_op, parallel]
+            + [ReturnOp()]
+        )
+
+        TimelineNormalization().apply(_CONTEXT, module_op)
+
+        assert list(parallel.body.block.ops) == region_ops
+
+    def test_time_expressions_are_built_before_region(self):
+        """The additions, maximum and padding times over the lanes go before the region,
+        which may only hold pulses, acquisitions and waits, so the program still
+        verifies."""
+
+        ops, frames = _make_block_with_frames(2)
+        readout_ops, parallel = _readout_ops(frames[0], 1_600_000, 240_000, 1_000_000)
+        sync_op = SynchronizeOp(parallel.frame_result, frames[1])
+        module_op = build_module_from_ops(ops + readout_ops + [sync_op, ReturnOp()])
+
+        TimelineNormalization().apply(_CONTEXT, module_op)
+        module_op.verify()
+
+        expressions = _get_ops_of_types(module_op, [AddOp, MaxTimeOp, SubOp])
+        assert expressions[AddOp]
+        assert expressions[MaxTimeOp]
+        assert expressions[SubOp]
+        for op in expressions[AddOp] + expressions[MaxTimeOp] + expressions[SubOp]:
+            assert op.parent_block() is parallel.parent_block()
+            assert op.is_before_in_block(parallel)
+
+
 class TestErrors:
     """Tests errors are raised for unsupported situations."""
 
@@ -1332,3 +1657,112 @@ class TestTimelineNormalizationScaling:
         for wait_op in wait_ops[:-1]:
             assert wait_op.duration.owner.value.value.data == width
         assert wait_ops[-1].duration.owner.value.value.data == num_syncs * width
+
+    def test_long_equal_lanes_are_normalized_without_recursion_error(self):
+        """Two lanes of many waits that share one duration build equal expressions that
+        share no objects, so comparing them walks every level.
+
+        The comparison must not exceed Python's recursion limit.
+        """
+
+        num_waits = 5000
+
+        ops, frames = _make_block_with_frames(2)
+        duration = ConstantOp(TimeAttr(100))
+        parallel = ParallelOp(frames[0], 2)
+        lanes = list(parallel.lanes)
+        for _ in range(num_waits):
+            for index, lane in enumerate(lanes):
+                wait = WaitOp(lane, duration.result)
+                parallel.body.block.add_op(wait)
+                lanes[index] = wait.result
+        parallel.body.block.add_op(PulseYieldOp())
+        sync_op = SynchronizeOp(parallel.frame_result, frames[1])
+        module_op = build_module_from_ops(ops + [duration, parallel, sync_op, ReturnOp()])
+
+        TimelineNormalization().apply(_CONTEXT, module_op)
+
+        assert not _get_ops_of_types(module_op, SynchronizeOp)[SynchronizeOp]
+        assert len(_get_ops_of_types(parallel, WaitOp)[WaitOp]) == 2 * num_waits
+
+
+def _with_hash(expression: _TimeExpression, value: int) -> _TimeExpression:
+    """Force an expression's cached hash, to reach the comparison that runs on a hash
+    collision."""
+    object.__setattr__(expression, "_hash", value)
+    return expression
+
+
+class TestTimeExpressionEquality:
+    """Tests that time expressions compare by structure, at any depth."""
+
+    @pytest.fixture
+    def values(self) -> list[SSAValue]:
+        return [ConstantOp(TimeAttr(time)).result for time in (100, 200)]
+
+    @pytest.fixture
+    def point(self) -> InsertPoint:
+        return InsertPoint.at_end(Block())
+
+    @staticmethod
+    def _chain(value: SSAValue, depth: int, point: InsertPoint) -> _TimeExpression:
+        expression = value
+        for _ in range(depth):
+            expression = _TimeExpression.add(expression, value, point)
+        return expression
+
+    def test_deep_equal_expressions_are_equal(self, values, point):
+        """Equal expressions that share no objects compare equal at any depth."""
+
+        assert self._chain(values[0], 5000, point) == self._chain(values[0], 5000, point)
+
+    def test_deep_expressions_differing_at_the_bottom_are_not_equal(self, values, point):
+        """Expressions that differ only in their deepest operand are not equal.
+
+        The hashes above it are forced equal, so the comparison walks down to it.
+        """
+
+        left = _TimeExpression.add(values[0], values[0], point)
+        right = _TimeExpression.add(values[0], values[1], point)
+        for _ in range(5000):
+            left = _with_hash(_TimeExpression.add(left, values[0], point), 0)
+            right = _with_hash(_TimeExpression.add(right, values[0], point), 0)
+
+        assert left != right
+
+    @pytest.mark.parametrize(
+        "kind", ["other-operand", "expression-for-value", "other-operation", "other-point"]
+    )
+    def test_colliding_hashes_with_different_structure_are_not_equal(
+        self, kind, values, point
+    ):
+        """Expressions with the same hash but a different structure are not equal."""
+
+        left = _TimeExpression.add(values[0], values[0], point)
+        if kind == "other-operand":
+            right = _TimeExpression.add(values[0], values[1], point)
+        elif kind == "expression-for-value":
+            right = _TimeExpression.add(
+                values[0], _TimeExpression.constant(TimeAttr(100), point), point
+            )
+        elif kind == "other-operation":
+            right = _TimeExpression.max(values[0], values[1], insertion_point=point)
+            left = _TimeExpression(left.operation_type, right.operands, point)
+        else:
+            right = _TimeExpression.add(values[0], values[0], InsertPoint.at_end(Block()))
+
+        assert _with_hash(left, 0) != _with_hash(right, 0)
+
+    def test_expression_is_not_equal_to_a_value(self, values, point):
+        """An expression is never equal to an SSA value."""
+
+        assert _TimeExpression.add(values[0], values[0], point) != values[0]
+
+    def test_constants_with_separate_equal_attributes_are_equal(self, point):
+        """Constants compare their attributes by value, not identity."""
+
+        left = _TimeExpression.constant(TimeAttr(100), point)
+        right = _TimeExpression.constant(TimeAttr(100), point)
+
+        assert left.operands[0] is not right.operands[0]
+        assert left == right

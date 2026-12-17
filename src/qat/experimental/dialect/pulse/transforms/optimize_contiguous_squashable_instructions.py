@@ -22,7 +22,7 @@ from xdsl.pattern_rewriter import (
 from xdsl.rewriter import InsertPoint
 
 from qat.experimental.dialect.pulse.ir import AddOp, PhaseShiftOp, PhaseType, TimeType
-from qat.experimental.dialect.pulse.ir.ops import PhaseSetOp, WaitOp
+from qat.experimental.dialect.pulse.ir.ops import ParallelOp, PhaseSetOp, WaitOp
 
 
 class CommuteWaitBeforePhaseShift(RewritePattern):
@@ -227,6 +227,9 @@ class FoldContiguousWaits(RewritePattern):
         %merged = pulse.wait(%frame, %total) : !pulse.frame<"channel_1">
         %acquire_frame, %acquire = pulse.acquire(%merged, %duration)
             : (!pulse.frame<"channel_1">, !pulse.acquisition)
+
+    Inside a ``pulse.parallel`` region, the ``pulse.add`` goes before the region, which may
+    only hold pulses, acquisitions and waits. Both durations are defined outside it.
     """
 
     @op_type_rewrite_pattern
@@ -242,7 +245,9 @@ class FoldContiguousWaits(RewritePattern):
             return
 
         total_duration = AddOp(op.duration, frame_owner.duration, TimeType())
-        rewriter.insert_op(total_duration, InsertPoint.before(op))
+        parent_op = op.parent_op()
+        anchor = parent_op if isinstance(parent_op, ParallelOp) else op
+        rewriter.insert_op(total_duration, InsertPoint.before(anchor))
         replacement = WaitOp(frame_owner.frame, total_duration.result)
         rewriter.replace_op(op, replacement)
         rewriter.erase_op(frame_owner)

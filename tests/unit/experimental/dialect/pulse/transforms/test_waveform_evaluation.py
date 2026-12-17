@@ -58,6 +58,7 @@ from qat.experimental.system_data.pulse.constraints import (
 )
 from qat.experimental.waveforms.evaluate import evaluate_waveform
 
+from tests.unit.experimental.dialect.pulse.helpers import build_readout_program
 from tests.unit.utils.ir import (
     build_module_from_ops,
     create_context,
@@ -1054,3 +1055,25 @@ class TestCommonSubExpressionElimination:
         assert pulse.waveform is not readout_pulse.waveform
         assert mix.lhs is waveform.result
         assert waveform in get_operations_with_type(module, GaussianWaveformOp)
+
+
+class TestParallelRegion:
+    """Tests that waveform sampling applies to a pulse in a ``pulse.parallel`` region."""
+
+    def test_pulse_in_region_reads_the_sampled_constant(self):
+        """The square waveform played in the region is sampled, and the pulse reads the
+        sampled constant."""
+
+        module, parallel = build_readout_program(port=PORT_READOUT)
+        constraints = _create_pulse_constraints(
+            port_sample_times={PORT_READOUT: 1_000}, native_waveform_shapes=()
+        )
+
+        EvaluateWaveformsAsSamples(constraints=constraints).apply(_CONTEXT, module)
+        module.verify()
+
+        assert not get_operations_with_type(module, SquareWaveformOp)
+        [pulse] = get_operations_with_type(module, PulseOp)
+        assert pulse.parent_op() is parallel
+        [sampled] = _get_sampled_constants(module)
+        assert pulse.waveform is sampled.result

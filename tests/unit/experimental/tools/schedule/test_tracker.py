@@ -348,6 +348,7 @@ def test_schedule_tracker_rejects_unsupported_time_unit_without_recording_event(
         ("set_frequency", float("inf"), "frequency"),
         ("set_phase", float("nan"), "phase"),
         ("set_amplitude", complex(float("inf")), "amplitude"),
+        ("move_to", float("nan"), "time"),
     ],
 )
 def test_schedule_tracker_rejects_non_finite_state(method, value, name):
@@ -356,3 +357,43 @@ def test_schedule_tracker_rejects_non_finite_state(method, value, name):
 
     with pytest.raises(ValueError, match=name):
         getattr(schedule_tracker, method)(value)
+
+
+def test_schedule_tracker_moves_time_without_recording_event():
+    schedule_tracker = ScheduleTracker()
+    schedule_tracker.resource("q0", ResourceKind.FRAME, "ns")
+    schedule_tracker.advance(10)
+
+    schedule_tracker.move_to(4)
+
+    assert schedule_tracker.time == 4
+    assert len(schedule_tracker.records) == 1
+    event = schedule_tracker.advance(2)
+    assert (event.start, event.end) == (4, 6)
+
+
+def test_schedule_tracker_move_keeps_phase_a_function_of_time():
+    schedule_tracker = ScheduleTracker()
+    schedule_tracker.resource("q0", ResourceKind.FRAME, "s")
+    schedule_tracker.set_frequency(250e6)
+    schedule_tracker.advance(1e-9)
+    assert schedule_tracker.phase == pytest.approx(np.pi / 2)
+
+    schedule_tracker.move_to(0.0)
+    assert schedule_tracker.phase == pytest.approx(0.0)
+
+    schedule_tracker.move_to(2e-9)
+    assert schedule_tracker.phase == pytest.approx(np.pi)
+
+
+def test_schedule_tracker_move_keeps_phase_without_frequency_modulation():
+    schedule_tracker = ScheduleTracker()
+    schedule_tracker.resource(
+        "q0", ResourceKind.FRAME, "s", frequency_modulates_signal=False
+    )
+    schedule_tracker.set_frequency(250e6)
+    schedule_tracker.set_phase(0.5)
+
+    schedule_tracker.move_to(1e-9)
+
+    assert schedule_tracker.phase == 0.5

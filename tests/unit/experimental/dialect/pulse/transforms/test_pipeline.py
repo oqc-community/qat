@@ -8,6 +8,7 @@ from numpy.testing import assert_array_equal
 from xdsl.context import Context
 from xdsl.dialects.arith import ConstantOp as ArithConstantOp
 from xdsl.dialects.builtin import BoolAttr, FloatAttr, StringAttr, f64, i1
+from xdsl.dialects.func import ReturnOp
 from xdsl.passes import PassPipeline
 from xdsl.transforms.common_subexpression_elimination import CommonSubexpressionElimination
 
@@ -15,11 +16,17 @@ from qat.experimental.conversion.pulse.lower_kernels_to_arrays import (
     LowerKernelsToResultsArrays,
 )
 from qat.experimental.dialect.pulse.ir import (
+    AcquireOp,
     AmplitudeAttr,
     ConstantOp,
     CreateFrameOp,
     FrequencyAttr,
+    IntegrateOp,
+    ParallelOp,
+    SquareWaveformOp,
+    SynchronizeOp,
     TimeAttr,
+    WaitOp,
 )
 from qat.experimental.dialect.pulse.ir.attributes import SampledWaveformAttr
 from qat.experimental.dialect.pulse.ir.ops import GaussianWaveformOp, PulseOp
@@ -48,6 +55,7 @@ from qat.experimental.system_data.pulse.constraints import (
 )
 from qat.experimental.waveforms.evaluate import evaluate_waveform
 
+from tests.unit.experimental.dialect.pulse.helpers import build_readout_region
 from tests.unit.utils.ir import build_module_from_ops, get_operations_with_type
 
 
@@ -254,3 +262,61 @@ def test_default_pipeline_samples_identical_waveforms_once_per_sample_time():
                 width=width, sample_time=sample_time, shape=shape, amplitude=amplitude
             ),
         )
+
+
+def test_default_pipeline_keeps_one_parallel_per_readout():
+    """A drive pulse, then a read-out region on each of two qubits, with syncs before and
+    after: the full pipeline resolves every sync and leaves one region per read-out."""
+    ports = ("q0_drive", "q0_measure", "q1_measure")
+    constraints = PulseLevelConstraints(
+        ports={
+            port: PortConstraints(
+                sample_time_ps=1_000,
+                min_duration_ps=0,
+                max_duration_ps=None,
+                acquire_allowed=True,
+            )
+            for port in ports
+        },
+        granularity_ps=8000,
+        native_waveform_shapes=(),
+    )
+
+    frequency = ConstantOp(FrequencyAttr(5e9))
+    frames = [CreateFrameOp(frequency, StringAttr(port)) for port in ports]
+    width = ConstantOp(TimeAttr(1_600_000))
+    amplitude = ConstantOp(AmplitudeAttr(0.5))
+    waveform = SquareWaveformOp(width, amplitude)
+    delay = ConstantOp(TimeAttr(240_000))
+    duration = ConstantOp(TimeAttr(1_360_000))
+    drive = PulseOp(frames[0], waveform)
+    sync_before = SynchronizeOp(drive.result, frames[1].result, frames[2].result)
+    readouts = [
+        build_readout_region(frame, waveform.result, delay.result, duration.result)
+        for frame in sync_before.results[1:]
+    ]
+    integrates = [IntegrateOp(readout.acquisitions[0]) for readout in readouts]
+    sync_after = SynchronizeOp(
+        sync_before.results[0], *(readout.frame_result for readout in readouts)
+    )
+    module = build_module_from_ops(
+        [frequency, *frames, width, amplitude, waveform, delay, duration]
+        + [drive, sync_before, *readouts, *integrates, sync_after, ReturnOp()]
+    )
+
+    PulsePipelineManager(constraints).build_default_pipeline().apply(Context(), module)
+    module.verify()
+
+    assert len(get_operations_with_type(module, ParallelOp)) == 2
+    assert get_operations_with_type(module, SynchronizeOp) == []
+    assert len(get_operations_with_type(module, AcquireOp)) == 2
+    # The measure frames wait for the drive pulse, then the drive frame waits for the
+    # longest lane. Each lasts 1.6 us.
+    outer_waits = [
+        op
+        for op in get_operations_with_type(module, WaitOp)
+        if not isinstance(op.parent_op(), ParallelOp)
+    ]
+    assert sorted(
+        (op.frame.type.port.data, op.duration.owner.value.value.data) for op in outer_waits
+    ) == [("q0_drive", 1_600_000), ("q0_measure", 1_600_000), ("q1_measure", 1_600_000)]

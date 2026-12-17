@@ -14,13 +14,17 @@ from xdsl.ir import Block, Operation, SSAValue
 from xdsl.traits import ConstantLike
 
 from qat.experimental.dialect.pulse.ir.attributes import SampledWaveformAttr
-from qat.experimental.dialect.pulse.ir.interfaces import IsAnalyticalWaveformInterface
+from qat.experimental.dialect.pulse.ir.interfaces import (
+    IsAnalyticalWaveformInterface,
+    PulseOperationInterface,
+)
 from qat.experimental.dialect.pulse.ir.ops import (
     AcquireOp,
     AddOp,
     ConstantOp,
     CreateFrameOp,
     MixOp,
+    ParallelOp,
     PhaseOp,
     PhaseSetOp,
     PhaseShiftOp,
@@ -30,6 +34,7 @@ from qat.experimental.dialect.pulse.ir.ops import (
     SubOp,
     SynchronizeOp,
     WaitOp,
+    YieldOp,
 )
 from qat.experimental.dialect.pulse.ir.types import WaveformType
 from qat.experimental.tools.schedule import (
@@ -228,6 +233,34 @@ class PulseScheduleVisitor:
         )
         self._frames[operation.frame_result] = resource
 
+    @visit.register
+    def _(self, operation: ParallelOp) -> None:
+        """Place each lane's events from the region's start, on the parent frame's row.
+
+        Lanes overlap in time. Before each operation, the frame's time moves to where that
+        operation's lane has reached, so lanes may interleave in block order. The frame
+        resumes at the end of the longest lane.
+        """
+        resource = self._select_frame(operation.frame)
+        start = self.tracker.time
+        lane_times: dict[SSAValue, float] = {}
+        for lane in operation.lanes:
+            self._frames[lane] = resource
+            lane_times[lane] = start
+
+        for inner in operation.body.block.ops:
+            if isinstance(inner, YieldOp):
+                continue
+            # The verifier only allows pulses, acquisitions and waits here, so each one
+            # takes a lane as its frame and returns the lane's next frame first.
+            self.tracker.move_to(lane_times.pop(inner.frame))
+            inner.accept(self)
+            lane_times[inner.results[0]] = self.tracker.time
+
+        self.tracker.select(resource)
+        self.tracker.move_to(max(lane_times.values()))
+        self._frames[operation.frame_result] = resource
+
     def _resource_for(self, frame: SSAValue) -> str:
         try:
             return self._frames[frame]
@@ -273,8 +306,8 @@ def build_pulse_schedule(
     """Walk a Pulse module and record one execution of its entry-block schedule.
 
     A canonical top-level static ``scf.for`` shot loop is visualised once without
-    modifying the input IR. Other region-bearing operations and nested control flow are
-    rejected.
+    modifying the input IR. ``pulse.parallel`` regions are allowed, at the top level and in
+    the shot loop; other region-bearing operations and nested control flow are rejected.
 
     :param module: Pulse module containing the executable entry block.
     :param sample_time_ps: Sample period for analytical and continuous waveforms in
@@ -305,7 +338,9 @@ def _one_shot_operations(block: Block) -> tuple[Operation, ...]:
     """Return a read-only, one-iteration view of a canonical Pulse shot loop."""
 
     operations = tuple(block.ops)
-    region_operations = tuple(operation for operation in operations if operation.regions)
+    region_operations = tuple(
+        operation for operation in operations if _is_control_flow(operation)
+    )
     if not region_operations:
         return operations
     if len(region_operations) != 1 or not isinstance(region_operations[0], scf.ForOp):
@@ -327,7 +362,9 @@ def _one_shot_operations(block: Block) -> tuple[Operation, ...]:
         raise ValueError("Pulse schedule shot loop must execute at least once")
 
     body_operations = tuple(loop.body.block.ops)
-    nested = next((operation for operation in body_operations if operation.regions), None)
+    nested = next(
+        (operation for operation in body_operations if _is_control_flow(operation)), None
+    )
     if nested is not None:
         raise ValueError(
             f"Pulse schedule plotting does not support nested control flow, found "
@@ -341,3 +378,11 @@ def _one_shot_operations(block: Block) -> tuple[Operation, ...]:
         else:
             flattened.append(operation)
     return tuple(flattened)
+
+
+def _is_control_flow(operation: Operation) -> bool:
+    """Whether an operation is control flow: it has regions and is not a pulse operation.
+
+    A ``pulse.parallel`` read-out region is a pulse operation, so it is not control flow.
+    """
+    return bool(operation.regions) and not isinstance(operation, PulseOperationInterface)

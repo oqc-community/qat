@@ -22,6 +22,11 @@ invalidate temporal relationships for all frames, as we do not have context to u
 the meaning of the region (and if it applies to all frames). For operations without a body
 that consume frames, we just invalidate the relationships of those frames.
 
+``pulse.parallel`` is understood: its lanes run side by side on one frame, so the frame
+advances by its longest lane and keeps its temporal relationships, and other frames are
+unaffected. The lanes have an implicit sync at the end of the region, which is resolved in
+the same way: shorter lanes wait at their end, so every lane lasts as long as the longest.
+
 In practice, the way we track temporal relationships is through "domains". Domains contain
 frames as members. They are relative to a temporal "anchor point" that frames have an
 accumulated time relative to. Frames are added to and removed from domains as needed.
@@ -81,6 +86,7 @@ from qat.experimental.dialect.pulse.ir import (
     FrameType,
     IsAnalyticalWaveformInterface,
     MaxTimeOp,
+    ParallelOp,
     PhaseSetOp,
     PhaseShiftOp,
     PulseOp,
@@ -89,7 +95,23 @@ from qat.experimental.dialect.pulse.ir import (
     TimeAttr,
     TimeType,
     WaitOp,
+    YieldOp,
 )
+
+
+def _pulse_duration_if_known(op: PulseOp) -> SSAValue | TimeAttr | None:
+    """Returns the duration of a pulse, or ``None`` if its waveform's width is unknown."""
+
+    match op.waveform.owner:
+        case IsAnalyticalWaveformInterface():
+            return op.waveform.owner.width
+        case ConstantOp():
+            return op.waveform.owner.value.width
+        case _:
+            # In the future, we could add an operation to get the duration of a waveform
+            # which could collapse down with canonicalisation. For now, conservatively
+            # treat it as unknown.
+            return None
 
 
 class _TimeOperationType(Enum):
@@ -133,7 +155,8 @@ class _TimeExpression:
     operands, so its cost depends on the number of operands, not on how deep the expression
     is. Equality returns early for the same object and for differing hashes, so comparing
     expressions that share operands does not walk the operands either. Two equal expressions
-    that share nothing are still compared level by level, which is recursive.
+    that share nothing, such as equal lanes of a ``pulse.parallel``, are compared level by
+    level, with a stack rather than recursion, so any depth is safe.
 
     :ivar operation_type: The type of the time operation, which is used to determine how to
         evaluate the time expression.
@@ -157,17 +180,31 @@ class _TimeExpression:
         return self._hash
 
     def __eq__(self, other: object) -> bool:
-        if self is other:
-            return True
         if not isinstance(other, _TimeExpression):
             return NotImplemented
-        if self._hash != other._hash:
-            return False
-        return (
-            self.operation_type == other.operation_type
-            and self.operands == other.operands
-            and self.insertion_point == other.insertion_point
-        )
+        # Walk both expressions with a stack, not recursion, so deep expressions compare
+        # without hitting the recursion limit.
+        pending: list[tuple[object, object]] = [(self, other)]
+        while pending:
+            left, right = pending.pop()
+            if left is right:
+                continue
+            left_is_expression = isinstance(left, _TimeExpression)
+            if left_is_expression != isinstance(right, _TimeExpression):
+                return False
+            if not left_is_expression:
+                if left != right:
+                    return False
+                continue
+            if (
+                left._hash != right._hash
+                or left.operation_type != right.operation_type
+                or left.insertion_point != right.insertion_point
+                or len(left.operands) != len(right.operands)
+            ):
+                return False
+            pending.extend(zip(left.operands, right.operands, strict=True))
+        return True
 
     @classmethod
     def constant(cls, value: TimeAttr, insertion_point: InsertPoint) -> "_TimeExpression":
@@ -339,6 +376,27 @@ class _SynchronizeCandidate:
 
     sync_op: SynchronizeOp
     expressions: list[_TIME_TYPE]
+
+
+@dataclass
+class _LanePaddingCandidate:
+    """Models the waits that pad the lanes of a :class:`ParallelOp` to equal length.
+
+    The lanes of a ParallelOp have an implicit sync at the end of the region. These waits
+    make it explicit, so each lane lasts as long as the longest lane.
+
+    :ivar parallel_op: The region whose lanes are padded.
+    :ivar lane_ends: The last frame of each lane, which the wait is added to.
+    :ivar expressions: The time each lane must wait, one per lane end. ``None`` means the
+        lane needs no wait.
+    """
+
+    parallel_op: ParallelOp
+    lane_ends: list[SSAValue]
+    expressions: list[_TIME_TYPE]
+
+
+_Candidate: TypeAlias = _SynchronizeCandidate | _LanePaddingCandidate
 
 
 @dataclass(eq=False)
@@ -674,6 +732,9 @@ class TimelineNormalization(ModulePass):
       timing of the frames are treated as unknown.
     * Operations with regions are conservatively handled. For non-isolated operations we
       invalidate tracked frame relationships before visiting region bodies.
+    * A ParallelOp advances its frame by its longest lane, as if it were one operation.
+      Other frames keep their relationships. Its lanes are padded with waits at their end
+      so that they all last as long as the longest lane.
     * Isolated region operations are analyzed with a fresh tracker so they do not affect
       outer frame facts.
     * Unknown operations that consume frames are assumed to have unknown scheduling
@@ -689,29 +750,31 @@ class TimelineNormalization(ModulePass):
     name = "pulse.timeline-normalization"
 
     def apply(self, ctx: Context, op: ModuleOp) -> None:
-        sync_candidates = self._get_synchronize_candidates(op)
+        candidates = self._get_candidates(op)
         expression_materializer = _TimeExpressionMaterializer()
-        for candidate in reversed(sync_candidates):
-            self._replace_synchronize_candidate(candidate, expression_materializer)
+        for candidate in reversed(candidates):
+            if isinstance(candidate, _LanePaddingCandidate):
+                self._pad_lanes(candidate, expression_materializer)
+            else:
+                self._replace_synchronize_candidate(candidate, expression_materializer)
 
-    def _get_synchronize_candidates(
-        self, operation: ModuleOp
-    ) -> list[_SynchronizeCandidate]:
-        """Walks a region, and returns a list of Synchronize operations that can be
-        resolved, along with the time expressions for each frame in the synchronize."""
-        candidates: list[_SynchronizeCandidate] = []
+    def _get_candidates(self, operation: ModuleOp) -> list[_Candidate]:
+        """Walks the module, and returns the Synchronize operations that can be resolved and
+        the ParallelOps whose lanes need padding, along with the time expressions each
+        needs."""
+        candidates: list[_Candidate] = []
         region = operation.body
         candidates.extend(self._walk_blocks_in_region(region, _FrameFactTracker()))
         return candidates
 
     def _walk_blocks_in_region(
         self, region: Region, frame_fact_tracker: _FrameFactTracker
-    ) -> list[_SynchronizeCandidate]:
-        """Walks a region and accumulates synchronize candidates.
+    ) -> list[_Candidate]:
+        """Walks a region and accumulates synchronize and lane-padding candidates.
 
         The tracker is updated in-place as operations are visited.
         """
-        candidates: list[_SynchronizeCandidate] = []
+        candidates: list[_Candidate] = []
 
         if len(region.blocks) > 1:
             # TODO: COMPILER-1224
@@ -725,9 +788,9 @@ class TimelineNormalization(ModulePass):
 
     def _walk_block(
         self, block: Block, frame_fact_tracker: _FrameFactTracker
-    ) -> list[_SynchronizeCandidate]:
-        """Walks a block, updating the frame facts as it goes, and resolving any Synchronize
-        operations it encounters.
+    ) -> list[_Candidate]:
+        """Walks a block, updating the frame facts as it goes, and collecting a candidate
+        for each Synchronize it can resolve and each ParallelOp whose lanes need padding.
 
         This walks the block in order.
         """
@@ -735,7 +798,7 @@ class TimelineNormalization(ModulePass):
         if frame_block_args:
             frame_fact_tracker.add_frames(*frame_block_args, anchored=False)
 
-        candidates: list[_SynchronizeCandidate] = []
+        candidates: list[_Candidate] = []
         for op in block.ops:
             candidates.extend(self._visit_operation(op, frame_fact_tracker))
         return candidates
@@ -743,9 +806,9 @@ class TimelineNormalization(ModulePass):
     @singledispatchmethod
     def _visit_operation(
         self, op: Operation, frame_fact_tracker: _FrameFactTracker
-    ) -> list[_SynchronizeCandidate]:
-        """Visits an operation, updating the frame facts as it goes, and resolving any
-        Synchronize operations it encounters.
+    ) -> list[_Candidate]:
+        """Visits an operation, updating the frame facts as it goes, and returns the
+        candidates it finds.
 
         If the operation is not specifically handled, this implementation is used.
 
@@ -766,7 +829,7 @@ class TimelineNormalization(ModulePass):
         ]
         frame_fact_tracker.remove_frames(*consumed_frames)
 
-        candidates: list[_SynchronizeCandidate] = []
+        candidates: list[_Candidate] = []
         if op.regions:
             if op.has_trait(IsolatedFromAbove):
                 # If the operation is isolated from above, we don't need to worry about
@@ -795,7 +858,7 @@ class TimelineNormalization(ModulePass):
     @_visit_operation.register(SynchronizeOp)
     def _visit_synchronize_op(
         self, op: SynchronizeOp, frame_fact_tracker: _FrameFactTracker
-    ) -> list[_SynchronizeCandidate]:
+    ) -> list[_Candidate]:
         """Resolves a Synchronize operation into a Wait operation if possible."""
 
         insertion_point = InsertPoint.before(op)
@@ -811,7 +874,7 @@ class TimelineNormalization(ModulePass):
     @_visit_operation.register(WaitOp)
     def _visit_wait_op(
         self, op: WaitOp, frame_fact_tracker: _FrameFactTracker
-    ) -> list[_SynchronizeCandidate]:
+    ) -> list[_Candidate]:
         """Updates the frame facts for a Wait operation, by adding the time offset to the
         frame."""
         insertion_point = InsertPoint.before(op)
@@ -823,7 +886,7 @@ class TimelineNormalization(ModulePass):
     @_visit_operation.register(AcquireOp)
     def _visit_acquire_op(
         self, op: AcquireOp, frame_fact_tracker: _FrameFactTracker
-    ) -> list[_SynchronizeCandidate]:
+    ) -> list[_Candidate]:
         """Updates the frame facts for an Acquire operation, by adding the time offset to
         the frame."""
         insertion_point = InsertPoint.before(op)
@@ -835,33 +898,82 @@ class TimelineNormalization(ModulePass):
     @_visit_operation.register(PulseOp)
     def _visit_pulse_op(
         self, op: PulseOp, frame_fact_tracker: _FrameFactTracker
-    ) -> list[_SynchronizeCandidate]:
+    ) -> list[_Candidate]:
         """Updates the frame facts for a Pulse operation, by adding the time offset to the
         frame."""
 
-        match op.waveform.owner:
-            case IsAnalyticalWaveformInterface():
-                duration = op.waveform.owner.width
-            case ConstantOp():
-                duration = op.waveform.owner.value.width
-            case _:
-                # In the future, we could add an operation to get the duration of a waveform
-                # which could collapse down with canonicalisation. For now, conservative
-                # treat it as unknown and move the frame to a new domain
-                frame_fact_tracker.replace_frame(
-                    op.frame, op.result, maintain_relative_time=False
-                )
-                return []
+        duration = _pulse_duration_if_known(op)
+        if duration is None:
+            frame_fact_tracker.replace_frame(
+                op.frame, op.result, maintain_relative_time=False
+            )
+            return []
 
         insertion_point = InsertPoint.before(op)
         frame_fact_tracker.add_time_offset(op.frame, op.result, duration, insertion_point)
         return []
 
+    @_visit_operation.register(ParallelOp)
+    def _visit_parallel_op(
+        self, op: ParallelOp, frame_fact_tracker: _FrameFactTracker
+    ) -> list[_Candidate]:
+        """Advances the frame of a ParallelOp by the duration of its longest lane, and
+        returns a candidate to pad the other lanes to that length.
+
+        Each lane starts when the region starts and lasts as long as its operations added
+        together. The frame keeps its time domain. If a pulse in the region has an unknown
+        duration, the frame moves to a new domain, as for a PulseOp, and the lanes are not
+        padded, so the implicit sync at the end of the region stays unresolved.
+
+        The operations in the region are not tracked as frames of their own. The region may
+        only hold pulses, acquisitions and waits, so every duration is defined outside it,
+        and the expressions are built before the ParallelOp.
+        """
+
+        insertion_point = InsertPoint.before(op)
+        lane_offsets: dict[SSAValue, _TIME_TYPE] = dict.fromkeys(op.lanes)
+        for inner_op in op.body.block.ops:
+            if isinstance(inner_op, YieldOp):
+                continue
+            if isinstance(inner_op, PulseOp):
+                duration = _pulse_duration_if_known(inner_op)
+                if duration is None:
+                    frame_fact_tracker.replace_frame(
+                        op.frame, op.frame_result, maintain_relative_time=False
+                    )
+                    return []
+                frame_result = inner_op.result
+            elif isinstance(inner_op, AcquireOp):
+                duration, frame_result = inner_op.duration, inner_op.frame_result
+            else:
+                duration, frame_result = inner_op.duration, inner_op.result
+
+            if isinstance(duration, TimeAttr):
+                duration = _TimeExpression.constant(duration, insertion_point)
+            lane_offsets[frame_result] = _TimeExpression.add(
+                lane_offsets.pop(inner_op.frame), duration, insertion_point
+            )
+
+        longest_lane = _TimeExpression.max(
+            *lane_offsets.values(), insertion_point=insertion_point
+        )
+        frame_fact_tracker.add_time_offset(
+            op.frame, op.frame_result, longest_lane, insertion_point
+        )
+
+        padding = [
+            _TimeExpression.subtract(longest_lane, offset, insertion_point)
+            for offset in lane_offsets.values()
+        ]
+        if all(expression is None for expression in padding):
+            return []
+        return [_LanePaddingCandidate(op, list(lane_offsets), padding)]
+
     @_visit_operation.register(PhaseShiftOp)
     @_visit_operation.register(PhaseSetOp)
     def _visit_phase_op(
         self, op: PhaseShiftOp | PhaseSetOp, frame_fact_tracker: _FrameFactTracker
-    ) -> list[_SynchronizeCandidate]:
+    ) -> list[_Candidate]:
         """Updates the frame facts for a PhaseShift or PhaseSet operation, by replacing the
         frame with the result frame, as these operations are assumed to not advance time,
         but just change the state of the frame.
@@ -875,11 +987,29 @@ class TimelineNormalization(ModulePass):
     @_visit_operation.register(CreateFrameOp)
     def _visit_create_frame_op(
         self, op: CreateFrameOp, frame_fact_tracker: _FrameFactTracker
-    ) -> list[_SynchronizeCandidate]:
+    ) -> list[_Candidate]:
         """Adds the newly created frame to the tracker."""
 
         frame_fact_tracker.add_frames(op.result, anchored=True)
         return []
+
+    def _pad_lanes(
+        self, candidate: _LanePaddingCandidate, materializer: _TimeExpressionMaterializer
+    ) -> None:
+        """Adds a wait to the end of each lane that needs one, just before the region's
+        :class:`YieldOp`.
+
+        The wait times are built before the region.
+        """
+
+        insertion_point = InsertPoint.before(candidate.parallel_op.body.block.last_op)
+        for lane_end, expression in zip(
+            candidate.lane_ends, candidate.expressions, strict=True
+        ):
+            if expression is None:
+                continue
+            wait_time = materializer.materialize(expression)
+            Rewriter.insert_op(WaitOp(lane_end, wait_time), insertion_point)
 
     def _replace_synchronize_candidate(
         self, candidate: _SynchronizeCandidate, materializer: _TimeExpressionMaterializer

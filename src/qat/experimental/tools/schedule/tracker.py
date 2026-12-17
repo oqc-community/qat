@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
-from enum import Enum
+from enum import StrEnum
 from math import isclose, isfinite
 from numbers import Real
 from types import MappingProxyType
@@ -25,7 +25,7 @@ SECONDS_PER_TIME_UNIT: Mapping[str, float] = MappingProxyType(
 )
 
 
-class ResourceKind(str, Enum):
+class ResourceKind(StrEnum):
     """The two resource kinds that can be plotted."""
 
     FRAME = "frame"
@@ -225,6 +225,32 @@ class ScheduleTracker:
     def amplitude(self) -> complex:
         """Return the selected resource amplitude."""
         return self._current().amplitude
+
+    @property
+    def time(self) -> float:
+        """Return the selected resource's current time."""
+        return self._current().time
+
+    def move_to(self, time: Real) -> None:
+        """Move the selected resource to ``time`` without recording an event.
+
+        Use this to place operations that overlap on one resource, such as the lanes of a
+        parallel region: move back to the region's start for each lane. If the resource's
+        frequency modulates its signal, the phase moves with the time, as in
+        :meth:`advance`.
+
+        :param time: The new time, in the resource's native unit.
+        """
+        time_value = self._finite(time, "time")
+        resource = self._current()
+        if resource.frequency_modulates_signal:
+            elapsed_seconds = (time_value - resource.time) * self._seconds_per_unit(
+                resource.unit
+            )
+            resource.phase = (
+                resource.phase + 2 * np.pi * resource.frequency * elapsed_seconds
+            ) % (2 * np.pi)
+        resource.time = time_value
 
     def advance(
         self,

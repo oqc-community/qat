@@ -107,6 +107,8 @@ from qat.experimental.waveforms.shapes.sinusoidal import SinusoidalWaveformShape
 from qat.experimental.waveforms.shapes.soft_square import SoftSquareWaveformShape
 from qat.experimental.waveforms.shapes.square import SquareWaveformShape
 
+from tests.unit.experimental.dialect.pulse.helpers import build_readout_region
+
 
 @irdl_op_definition
 class _ProducerOp(IRDLOperation):
@@ -2003,13 +2005,9 @@ def _readout_kernel(yield_acquisition: bool = True) -> tuple[ModuleOp, ParallelO
     delay = ConstantOp(TimeAttr(240_000))
     duration = ConstantOp(TimeAttr(1_360_000))
 
-    parallel = ParallelOp(frame.result, 2, acquisitions=1 if yield_acquisition else 0)
-    lane_0, lane_1 = parallel.lanes
-    pulse = PulseOp(lane_0, waveform)
-    wait = WaitOp(lane_1, delay)
-    acquire = AcquireOp(wait.result, duration)
-    yielded = [acquire.acquisition_result] if yield_acquisition else []
-    parallel.body.block.add_ops([pulse, wait, acquire, YieldOp(*yielded)])
+    parallel = build_readout_region(
+        frame.result, waveform, delay.result, duration.result, yield_acquisition
+    )
 
     next_wait = WaitOp(parallel.frame_result, delay)
     ops = [frequency, frame, *waveform_ops, delay, duration, parallel, next_wait]

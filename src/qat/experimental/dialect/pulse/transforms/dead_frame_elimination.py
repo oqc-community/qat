@@ -22,6 +22,7 @@ from xdsl.rewriter import Rewriter
 from qat.experimental.dialect.pulse.ir import (
     AcquireOp,
     CreateFrameOp,
+    ParallelOp,
     PhaseSetOp,
     PhaseShiftOp,
     PulseOp,
@@ -46,7 +47,9 @@ _LIVE_FRAME_OP_TYPES = (
     SynchronizeOp,
 )
 
-_NON_LIVE_FRAME_OP_TYPES = (CreateFrameOp, PhaseSetOp, PhaseShiftOp, WaitOp)
+# A ParallelOp is non-live on its own: the operations in its region are in the lineage too,
+# so a pulse or acquisition in the region keeps the frame alive.
+_NON_LIVE_FRAME_OP_TYPES = (CreateFrameOp, ParallelOp, PhaseSetOp, PhaseShiftOp, WaitOp)
 
 # Type tuples are mutually exclusive. All recognized pulse frame operations must appear in
 # one or the other. Operations unknown to this pass (outside the pulse dialect) are
@@ -91,7 +94,8 @@ def _erase_lineage(rewriter: Rewriter, lineage: FrameLineage) -> None:
     Erases the CreateFrameOp and all operations in the lineage that directly transform or
     advance the frame value. Operations are erased in reverse order to ensure SSA
     dependencies are respected; later operations are erased before earlier ones to avoid
-    dangling uses.
+    dangling uses. A ParallelOp's region operations come after it in the lineage, so they
+    are erased before it.
 
     :param rewriter: xDSL rewriter for performing erasures.
     :param lineage: Lineage to erase.
@@ -109,8 +113,10 @@ class DeadFrameEliminationPass(ModulePass):
     - **Live operations** (hardware-visible): AcquireOp, PulseOp,
       StartContinuousWaveformOp, StopContinuousWaveformOp, SynchronizeOp. A frame is
       preserved if its lineage contains any live operation.
-    - **Non-live operations** (frame metadata/timing): CreateFrameOp, PhaseSetOp,
-      PhaseShiftOp, WaitOp. These do not prevent frame elimination.
+    - **Non-live operations** (frame metadata/timing): CreateFrameOp, ParallelOp,
+      PhaseSetOp, PhaseShiftOp, WaitOp. These do not prevent frame elimination. The
+      operations inside a ParallelOp are classified on their own, so a pulse or acquisition
+      there keeps the frame alive; a dead ParallelOp is erased with its region.
     - **Unknown operations** (outside pulse dialect): Operations unknown to this pass
       are conservatively treated as live (fail-safe behavior) to avoid incorrectly
       eliminating frames passed to external control flow or dialect operations.
