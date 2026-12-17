@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # Copyright (c) 2026 Oxford Quantum Circuits Ltd
 
+from dataclasses import dataclass
+
 import pytest
 from xdsl.context import Context
 from xdsl.dialects import func
@@ -18,11 +20,13 @@ from qat.experimental.dialect.pulse.ir import (
     CreateFrameOp,
     FrameType,
     FrequencyAttr,
+    ParallelOp,
     PulseOp,
     SquareWaveformOp,
     SynchronizeOp,
     TimeAttr,
     WaitOp,
+    YieldOp,
 )
 from qat.experimental.dialect.pulse.transforms.partition_by_frame import (
     FrameLineage,
@@ -65,6 +69,54 @@ class _RegionBearingOp(IRDLOperation):
 
     def __init__(self, body: Region):
         super().__init__(regions=[body])
+
+
+@dataclass
+class _Readout:
+    """A read-out built by :func:`_readout`, with the ops each test checks."""
+
+    ops: list
+    parallel: ParallelOp
+    pulse: PulseOp
+    wait: WaitOp
+    acquire: AcquireOp
+    after: WaitOp
+
+
+def _readout(frame):
+    """Build a read-out on ``frame``: a two-lane ``pulse.parallel`` then a ``pulse.wait``.
+
+    Lane 0 plays a pulse; lane 1 waits, acquires and yields the acquisition.
+    """
+    amp = ConstantOp(AmplitudeAttr(0.3))
+    width = ConstantOp(TimeAttr(40e3))
+    waveform = SquareWaveformOp(width, amp)
+    duration = ConstantOp(TimeAttr(1e6))
+    parallel = ParallelOp(frame, num_lanes=2, acquisitions=1)
+    lane_0, lane_1 = parallel.lanes
+    pulse = PulseOp(lane_0, waveform)
+    wait = WaitOp(lane_1, duration)
+    acquire = AcquireOp(wait.result, duration)
+    parallel.body.block.add_ops([pulse, wait, acquire, YieldOp(acquire.acquisition_result)])
+    after = WaitOp(parallel.frame_result, duration)
+    return _Readout(
+        ops=[amp, width, waveform, duration, parallel, after],
+        parallel=parallel,
+        pulse=pulse,
+        wait=wait,
+        acquire=acquire,
+        after=after,
+    )
+
+
+def _shot_loop(ops):
+    """Wrap ``ops`` in an ``scf.for``, as the importer does, and return the loop's ops."""
+    zero = ArithConstantOp.from_int_and_width(0, IndexType())
+    one = ArithConstantOp.from_int_and_width(1, IndexType())
+    ten = ArithConstantOp.from_int_and_width(10, IndexType())
+    body = Block([*ops, scf.YieldOp()], arg_types=[IndexType()])
+    loop = scf.ForOp(zero, ten, one, [], body)
+    return loop, [zero, one, ten, loop]
 
 
 class TestFrameNode:
@@ -450,6 +502,21 @@ class TestFrameLineageAnalysis:
         [lin] = analysis.lineages
         assert [n.op for n in lin.related_ops] == [frame, sync]
 
+    def test_claim_gives_value_the_lineage_without_adding_an_op(self):
+        """Verify that claim makes a value resolve to a lineage and records no operation."""
+        freq = ConstantOp(FrequencyAttr(4.8e9))
+        frame = CreateFrameOp(freq, StringAttr("q0/drive"))
+        analysis = build_frame_lineage_analysis(
+            _module_with_main([freq, frame, func.ReturnOp()])
+        )
+        [lin] = analysis.lineages
+        lane = Block(arg_types=[FrameType("q0/drive")]).args[0]
+
+        analysis.claim(lane, lin)
+
+        assert analysis.lineage_for_result(lane) is lin
+        assert lin.ops == (frame,)
+
     def test_compute_pass_apply_sets_analysis(self):
         """Verify that the compute pass stores the analysis it produces."""
         freq = ConstantOp(FrequencyAttr(4.8e9))
@@ -458,3 +525,153 @@ class TestFrameLineageAnalysis:
         pass_instance = FrameLineagePass()
         pass_instance.apply(Context(), module)
         assert pass_instance.analysis is not None
+
+
+class TestFrameLineageThroughParallel:
+    def test_op_after_parallel_at_entry_level_joins_parent_lineage(self):
+        """Verify that the op after a pulse.parallel resolves to the parent lineage, rather
+        than raising "Unbound frame operand"."""
+        freq = ConstantOp(FrequencyAttr(5.1e9))
+        frame = CreateFrameOp(freq, StringAttr("q0/measure"))
+        readout = _readout(frame)
+
+        analysis = build_frame_lineage_analysis(
+            _module_with_main([freq, frame, *readout.ops, func.ReturnOp()])
+        )
+
+        [lin] = analysis.lineages
+        assert lin.ops[-1] is readout.after
+        assert analysis.lineage_for_result(readout.after.result) is lin
+
+    def test_op_after_parallel_inside_shot_loop_joins_parent_lineage(self):
+        """Verify that a read-out inside the shot loop, where the importer creates frames,
+        is kept in the lineage rather than dropped without an error."""
+        freq = ConstantOp(FrequencyAttr(5.1e9))
+        frame = CreateFrameOp(freq, StringAttr("q0/measure"))
+        readout = _readout(frame)
+        loop, loop_ops = _shot_loop([freq, frame, *readout.ops])
+
+        analysis = build_frame_lineage_analysis(
+            _module_with_main([*loop_ops, func.ReturnOp()])
+        )
+
+        [lin] = analysis.lineages
+        assert lin.ops == (
+            frame,
+            readout.parallel,
+            readout.pulse,
+            readout.wait,
+            readout.acquire,
+            readout.after,
+        )
+        assert lin.entry_ops == (loop,)
+
+    def test_parallel_its_region_ops_and_frame_result_join_parent_lineage(self):
+        """Verify that the pulse.parallel, each pulse, acquisition and wait in its region,
+        its lanes and its frame result all belong to the parent frame's lineage, in
+        encounter order."""
+        freq = ConstantOp(FrequencyAttr(5.1e9))
+        frame = CreateFrameOp(freq, StringAttr("q0/measure"))
+        readout = _readout(frame)
+
+        analysis = build_frame_lineage_analysis(
+            _module_with_main([freq, frame, *readout.ops, func.ReturnOp()])
+        )
+
+        [lin] = analysis.lineages
+        assert lin.ops == (
+            frame,
+            readout.parallel,
+            readout.pulse,
+            readout.wait,
+            readout.acquire,
+            readout.after,
+        )
+        assert analysis.lineages_for_op(readout.parallel) == (lin,)
+        assert analysis.lineage_for_result(readout.parallel.frame_result) is lin
+        for lane in readout.parallel.lanes:
+            assert analysis.lineage_for_result(lane) is lin
+
+    def test_parallel_region_ops_are_enclosed_by_the_parallel(self):
+        """Verify that ops in the region point at the node related_ops records for the
+        pulse.parallel, not a copy of it, so an entry-level pulse.parallel is the entry op
+        that carries them."""
+        freq = ConstantOp(FrequencyAttr(5.1e9))
+        frame = CreateFrameOp(freq, StringAttr("q0/measure"))
+        readout = _readout(frame)
+
+        analysis = build_frame_lineage_analysis(
+            _module_with_main([freq, frame, *readout.ops, func.ReturnOp()])
+        )
+
+        [lin] = analysis.lineages
+        [parallel_node] = [n for n in lin.related_ops if n.op is readout.parallel]
+        inner = [n for n in lin.related_ops if n.op in (readout.pulse, readout.acquire)]
+        assert len(inner) == 2
+        assert all(n.parent is parallel_node for n in inner)
+        assert lin.entry_ops == (frame, readout.parallel, readout.after)
+
+    def test_parallel_acquisitions_belong_to_no_lineage(self):
+        """Verify that acquisitions, inside the region or yielded from it, join no lineage,
+        as for the acquisition from pulse.acquire."""
+        freq = ConstantOp(FrequencyAttr(5.1e9))
+        frame = CreateFrameOp(freq, StringAttr("q0/measure"))
+        readout = _readout(frame)
+
+        analysis = build_frame_lineage_analysis(
+            _module_with_main([freq, frame, *readout.ops, func.ReturnOp()])
+        )
+
+        [yielded] = readout.parallel.acquisitions
+        assert analysis.lineage_for_result(yielded) is None
+        assert analysis.lineage_for_result(readout.acquire.acquisition_result) is None
+
+    def test_one_parallel_per_readout_gives_one_lineage_per_readout_frame(self):
+        """Verify that two read-outs on two frames give two lineages that share no op."""
+        freq_0 = ConstantOp(FrequencyAttr(5.1e9))
+        freq_1 = ConstantOp(FrequencyAttr(5.3e9))
+        frame_0 = CreateFrameOp(freq_0, StringAttr("q0/measure"))
+        frame_1 = CreateFrameOp(freq_1, StringAttr("q1/measure"))
+        readout_0 = _readout(frame_0)
+        readout_1 = _readout(frame_1)
+        _, loop_ops = _shot_loop(
+            [freq_0, freq_1, frame_0, frame_1, *readout_0.ops, *readout_1.ops]
+        )
+
+        analysis = build_frame_lineage_analysis(
+            _module_with_main([*loop_ops, func.ReturnOp()])
+        )
+
+        lin_0 = analysis.lineage_for_frame(frame_0.result)
+        lin_1 = analysis.lineage_for_frame(frame_1.result)
+        assert analysis.lineages == [lin_0, lin_1]
+        assert readout_0.parallel in lin_0.ops and readout_0.after in lin_0.ops
+        assert readout_1.parallel in lin_1.ops and readout_1.after in lin_1.ops
+        assert set(lin_0.ops).isdisjoint(lin_1.ops)
+        assert analysis.shared_ops == ()
+
+    def test_parallel_on_unbound_frame_raises_at_entry_level(self):
+        """Verify that a pulse.parallel before its frame is made raises, like any other op
+        at entry level."""
+        freq = ConstantOp(FrequencyAttr(5.1e9))
+        frame = CreateFrameOp(freq, StringAttr("q0/measure"))
+        readout = _readout(frame)
+        module = _module_with_main([*readout.ops, freq, frame, func.ReturnOp()])
+
+        with pytest.raises(
+            PassFailedException, match=r"Unbound frame operand.*pulse\.parallel"
+        ):
+            build_frame_lineage_analysis(module)
+
+    def test_nested_parallel_on_unbound_frame_is_silently_skipped(self):
+        """Verify that a nested pulse.parallel on a frame no lineage owns is skipped without
+        an error, like other nested ops."""
+        block = Block(arg_types=[FrameType("q0/measure")])
+        block.add_ops(_readout(block.args[0]).ops)
+        container = _RegionBearingOp(Region(block))
+
+        analysis = build_frame_lineage_analysis(
+            _module_with_main([container, func.ReturnOp()])
+        )
+
+        assert analysis.lineages == []

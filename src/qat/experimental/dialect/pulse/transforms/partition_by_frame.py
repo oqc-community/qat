@@ -18,7 +18,7 @@ from xdsl.ir import Operation, SSAValue
 from xdsl.passes import ModulePass
 from xdsl.utils.exceptions import PassFailedException
 
-from qat.experimental.dialect.pulse.ir import CreateFrameOp, FrameType
+from qat.experimental.dialect.pulse.ir import CreateFrameOp, FrameType, ParallelOp
 from qat.experimental.dialect.pulse.utils import pulse_entry_block
 
 
@@ -92,17 +92,21 @@ class FrameLineage:
         """Ops from :attr:`related_ops` in encounter order."""
         return tuple(n.op for n in self.related_ops)
 
-    def add_node(self, op: Operation, enclosing: FrameNode | None = None) -> None:
+    def add_node(self, op: Operation, enclosing: FrameNode | None = None) -> FrameNode:
         """Append a FrameNode for ``op`` unless the tail already records it.
 
         ``enclosing`` is the node of the region-bearing op containing ``op``, or
         ``None`` when ``op`` sits in the entry block. A single walk attaches ``op``
         once per frame operand resolving to this lineage, so repeats are always
         adjacent and checking the tail is enough to deduplicate them.
+
+        :returns: The node recording ``op``, either new or the existing tail.
         """
         if self.related_ops and self.related_ops[-1].op is op:
-            return
-        self.related_ops.append(FrameNode(op=op, parent=enclosing))
+            return self.related_ops[-1]
+        node = FrameNode(op=op, parent=enclosing)
+        self.related_ops.append(node)
+        return node
 
 
 class FrameLineageAnalysis:
@@ -157,7 +161,8 @@ class FrameLineageAnalysis:
         """Return every lineage ``op`` is attached to, in encounter order.
 
         Empty for operations the analysis does not track, such as constants and the region-
-        bearing operations that merely enclose a lineage.
+        bearing operations that merely enclose a lineage. ``pulse.parallel`` is the
+        exception: it acts on a frame, so it belongs to that frame's lineage.
         """
         return tuple(self._lineages_by_op.get(op, ()))
 
@@ -184,12 +189,27 @@ class FrameLineageAnalysis:
         lineage: FrameLineage,
         result: SSAValue | None = None,
         enclosing: FrameNode | None = None,
-    ) -> None:
-        """Record ``op``'s use of ``lineage``, optionally claiming ``result``."""
-        lineage.add_node(op, enclosing)
+    ) -> FrameNode:
+        """Record ``op``'s use of ``lineage``, optionally claiming ``result``.
+
+        :returns: The node in ``lineage`` that records ``op``.
+        """
+        node = lineage.add_node(op, enclosing)
         self._record_op_membership(op, lineage)
         if result is not None:
-            self._owner[result] = lineage
+            self.claim(result, lineage)
+        return node
+
+    def claim(self, value: SSAValue, lineage: FrameLineage) -> None:
+        """Record ``lineage`` as the owner of ``value``, without adding an operation.
+
+        Use this for a frame value that no operation returns, such as a block argument fed
+        by a frame from outside its region.
+
+        :param value: The value that carries ``lineage``'s frame.
+        :param lineage: The lineage that owns ``value``.
+        """
+        self._owner[value] = lineage
 
     def _record_op_membership(self, op: Operation, lineage: FrameLineage) -> None:
         lineages = self._lineages_by_op.setdefault(op, [])
@@ -222,15 +242,46 @@ def build_frame_lineage_analysis(module: ModuleOp) -> FrameLineageAnalysis:
     :attr:`FrameLineage.entry_ops` recovers the entry-block ops a lineage passes
     through.
 
+    ``pulse.parallel`` joins the lineage of the frame it acts on, and so do its lanes, the
+    pulses, acquisitions and waits in its region, and its frame result. Its
+    ``pulse.yield`` has no frame, so it joins no lineage. Its acquisitions join none
+    either, like the acquisition from ``pulse.acquire``.
+
     :param module: Module containing pulse operations.
     :returns: Frame-lineage analysis.
     :raises PassFailedException: If frame lineage cannot be resolved.
     """
     analysis = FrameLineageAnalysis()
 
+    def _lineage_of_frame_operand(
+        op: Operation, operand: SSAValue, enclosing: FrameNode | None
+    ) -> FrameLineage | None:
+        # Inside a region, a frame may arrive as a block argument no lineage owns yet.
+        # TODO(COMPILER-1466): resolve frames passed into loops as iter_args.
+        lineage = analysis.lineage_for_result(operand)
+        if lineage is None and enclosing is None:
+            raise PassFailedException(
+                f"Unbound frame operand encountered in operation {op.name}."
+            )
+        return lineage
+
     def _visit_op(op: Operation, enclosing: FrameNode | None) -> None:
         if isinstance(op, CreateFrameOp):
             analysis.begin_lineage(op, FrameNode(op=op, parent=enclosing))
+            return
+
+        if isinstance(op, ParallelOp):
+            lineage = _lineage_of_frame_operand(op, op.frame, enclosing)
+            if lineage is None:
+                return
+            # The recorded node is also the parent of the ops in the region, so the
+            # hierarchy and related_ops share one node per op.
+            node = analysis.attach(op, lineage, op.frame_result, enclosing=enclosing)
+            # Each lane is the parent frame, so the ops on it belong to the parent.
+            for lane in op.lanes:
+                analysis.claim(lane, lineage)
+            for inner_op in op.body.block.ops:
+                _visit_op(inner_op, enclosing=node)
             return
 
         if op.regions:
@@ -251,12 +302,8 @@ def build_frame_lineage_analysis(module: ModuleOp) -> FrameLineageAnalysis:
         # operand's lineage is not yet known.
         resolved: list[FrameLineage] = []
         for operand in frame_operands:
-            lineage = analysis.lineage_for_result(operand)
+            lineage = _lineage_of_frame_operand(op, operand, enclosing)
             if lineage is None:
-                if enclosing is None:
-                    raise PassFailedException(
-                        f"Unbound frame operand encountered in operation {op.name}."
-                    )
                 return
             resolved.append(lineage)
 
