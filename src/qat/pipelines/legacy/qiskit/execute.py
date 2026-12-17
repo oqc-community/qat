@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: BSD-3-Clause
-# Copyright (c) 2025 Oxford Quantum Circuits Ltd
+# Copyright (c) 2025-2026 Oxford Quantum Circuits Ltd
 from qat.core.pass_base import PassManager
 from qat.model.target_data import TargetData
 from qat.pipelines.pipeline import ExecutePipeline
@@ -17,11 +17,11 @@ from qat.runtime.passes.purr.transform import (
 log = get_default_logger()
 
 
-def results_pipeline() -> PassManager:
+def results_pipeline(model: QiskitHardwareModel) -> PassManager:
     return (
         PassManager()
         | QiskitStripMetadata()
-        | QiskitErrorMitigation()
+        | QiskitErrorMitigation(model)
         | QiskitSimplifyResults()
     )
 
@@ -56,6 +56,6 @@ class LegacyQiskitExecutePipeline(UpdateablePipeline):
             target_data=target_data if target_data is not None else TargetData(),
             runtime=LegacyRuntime(
                 engine=model.create_engine(),
-                results_pipeline=results_pipeline(),
+                results_pipeline=results_pipeline(model),
             ),
         )

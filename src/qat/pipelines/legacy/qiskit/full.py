@@ -56,6 +56,6 @@ class LegacyQiskitPipeline(UpdateablePipeline):
             backend=FallthroughBackend(model),
             runtime=LegacyRuntime(
                 engine=model.create_engine(),
-                results_pipeline=results_pipeline(),
+                results_pipeline=results_pipeline(model),
             ),
         )

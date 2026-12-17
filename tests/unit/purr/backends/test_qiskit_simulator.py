@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: BSD-3-Clause
-# Copyright (c) 2024-2025 Oxford Quantum Circuits Ltd
+# Copyright (c) 2024-2026 Oxford Quantum Circuits Ltd
+from copy import copy, deepcopy
 from random import seed
 
 import numpy as np
@@ -17,6 +18,7 @@ from qat.core.config.configure import get_config
 from qat.purr.backends.qiskit_simulator import get_default_qiskit_hardware
 from qat.purr.backends.realtime_chip_simulator import qutip_available
 from qat.purr.compiler.builders import InstructionBuilder
+from qat.purr.compiler.instructions import Repeat
 from qat.purr.compiler.optimisers import DefaultOptimizers
 from qat.purr.integrations.qasm import Qasm2Parser
 from qat.purr.integrations.qiskit import QatBackend
@@ -31,6 +33,39 @@ qiskitconfig = qatconfig.SIMULATION.QISKIT
 
 @pytest.mark.legacy
 class TestQiskitSimulator:
+    @pytest.mark.parametrize("copy_builder", [copy, deepcopy])
+    def test_copy_preserves_live_builder(self, copy_builder):
+        builder = get_default_qiskit_hardware(2).create_builder()
+        builder.add(Repeat(7))
+        builder.X(builder.model.qubits[0])
+
+        copied = copy_builder(builder)
+
+        assert copied is not builder
+        assert len(copied.instructions) == 1
+        assert isinstance(copied.instructions[0], Repeat)
+        assert copied.instructions[0].repeat_count == 7
+        assert copied.model.qubits[0] in copied._entanglement_map
+        assert (copied.model is builder.model) == (copy_builder is copy)
+        assert (copied.circuit is builder.circuit) == (copy_builder is copy)
+        assert (copied._instructions is builder._instructions) == (copy_builder is copy)
+
+        copied.X(copied.model.qubits[0])
+        copied.repeat()
+        assert copied.shot_count == copied.model.default_repeat_count
+        assert len(copied.circuit.data) == 2
+        assert len(builder.circuit.data) == (2 if copy_builder is copy else 1)
+
+    def test_serialization_preserves_circuit(self):
+        builder = get_default_qiskit_hardware(2).create_builder()
+        for i in range(500):
+            builder.circuit.ry(i / 500, 1)
+            builder.circuit.cx(1, 0)
+        payload = builder.serialize()
+        assert len(payload.encode()) <= 1_000_000
+        restored = InstructionBuilder.deserialize(payload)
+        assert restored.circuit == builder.circuit
+
     @pytest.mark.parametrize("strict_placement", [True, False])
     @pytest.mark.parametrize("qi0, qi1, valid", [(0, 1, True), (0, 2, False)])
     def test_coupling_enforcement_on_qasm_hardware(self, strict_placement, qi0, qi1, valid):

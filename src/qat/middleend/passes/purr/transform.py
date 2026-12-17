@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: BSD-3-Clause
-# Copyright (c) 2024-2025 Oxford Quantum Circuits Ltd
+# Copyright (c) 2024-2026 Oxford Quantum Circuits Ltd
 
 import itertools
 from collections import OrderedDict, defaultdict
@@ -15,7 +15,6 @@ from qat.core.pass_base import TransformPass
 from qat.core.result_base import ResultManager
 from qat.middleend.passes.purr.analysis import ActiveChannelResults
 from qat.model.target_data import TargetData
-from qat.purr.backends.qiskit_simulator import QiskitBuilder, QiskitBuilderWrapper
 from qat.purr.backends.utilities import evaluate_shape
 from qat.purr.compiler.builders import InstructionBuilder
 from qat.purr.compiler.devices import PulseChannel, Qubit
@@ -78,21 +77,6 @@ class IntegratorAcquireSanitisation(TransformPass):
             if inst.mode == AcquireMode.INTEGRATOR:
                 inst.mode = AcquireMode.RAW
         return ir
-
-
-class QiskitInstructionsWrapper(TransformPass):
-    """Wraps the Qiskit builder in a wrapper to match the pipelines API.
-
-    A really silly pass needed to wrap the :class:`QiskitBuilder` in an object that allows
-    `QiskitBuilderWrapper.instructions` to be called, allowing the builder to be used in the
-    the :class:`LegacyRuntime`. This is needed because the qiskit engine has a different API
-    to other `purr` engines, requiring the whole builder to be passed (as opposed to
-    `builder.instructions`).
-    """
-
-    def run(self, ir: QiskitBuilder, *args, **kwargs) -> QiskitBuilderWrapper:
-        """:param ir: The Qiskit instructions"""
-        return QiskitBuilderWrapper(ir)
 
 
 class LegacyPhaseOptimisation(TransformPass):

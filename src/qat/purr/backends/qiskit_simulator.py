@@ -1,6 +1,10 @@
 # SPDX-License-Identifier: BSD-3-Clause
-# Copyright (c) 2023-2025 Oxford Quantum Circuits Ltd
+# Copyright (c) 2023-2026 Oxford Quantum Circuits Ltd
+import base64
 import re
+from copy import deepcopy
+from io import BytesIO
+from typing import Self
 from warnings import warn
 
 import numpy as np
@@ -9,7 +13,7 @@ from compiler_config.config import (
     QuantumResultsFormat,
     ResultsFormatting,
 )
-from qiskit import QiskitError, QuantumCircuit, transpile
+from qiskit import QiskitError, QuantumCircuit, qpy, transpile
 from qiskit.transpiler import CouplingMap
 from qiskit.transpiler.passes import CheckGateDirection, CheckMap
 from qiskit_aer import AerSimulator
@@ -76,6 +80,48 @@ class QiskitBuilder(InstructionBuilder):
         self.shot_count = hardware_model.default_repeat_count
         self.bit_count = 0
         self.bit_ordering = {}
+
+    def __copy__(self) -> Self:
+        """Copies the full live builder, bypassing :meth:`__getstate__`."""
+        result = type(self).__new__(type(self))
+        result.__dict__.update(self.__dict__)
+        return result
+
+    def __deepcopy__(self, memo: dict[int, object]) -> Self:
+        """Deep-copies the full live builder, bypassing :meth:`__getstate__`."""
+        result = type(self).__new__(type(self))
+        memo[id(self)] = result
+        result.__dict__.update(deepcopy(self.__dict__, memo))
+        return result
+
+    def __getstate__(self) -> dict:
+        """Keeps only what execution needs: the circuit, readout and calibration id.
+
+        The model is dropped, so a restored builder can be executed but adding a gate
+        raises :class:`AttributeError`.
+        """
+        buffer = BytesIO()
+        qpy.dump(self.circuit, buffer)
+        return vars(self) | {
+            "model": None,
+            "_entanglement_map": {},
+            # Aer executes the circuit; only the classical readout instructions are needed.
+            "_instructions": [
+                inst for inst in self.instructions if isinstance(inst, Assign | Return)
+            ],
+            "_calibration_id": self.calibration_id,
+            "circuit": base64.b64encode(buffer.getvalue()).decode("ascii"),
+        }
+
+    def __setstate__(self, state: dict) -> None:
+        """Restores an execute-only builder saved by :meth:`__getstate__`."""
+        self.__dict__.update(state)
+        self.circuit = qpy.load(BytesIO(base64.b64decode(state["circuit"])))[0]
+
+    @property
+    def calibration_id(self) -> str:
+        """The model's calibration id, or the stored one if restored from JSON."""
+        return self._calibration_id if self.model is None else super().calibration_id
 
     def measure(self, target: Qubit, *args, **kwargs) -> "InstructionBuilder":
         self.circuit.measure(target.index, self.bit_count)
@@ -250,7 +296,7 @@ class QiskitEngine(InstructionExecutionEngine):
     def _run_simulator(self, builder, aer_config, method, coupling_map):
         qasm_sim = AerSimulator(
             aer_config,
-            noise_model=builder.model.noise_model,
+            noise_model=self.model.noise_model,
             method=method,
             **get_config().SIMULATION.QISKIT.OPTIONS,
         )
@@ -461,23 +507,3 @@ class QiskitRuntime(QuantumRuntime):
                 else:
                     results = squashed_results
         return (results, metadata) if qiskitconfig.ENABLE_METADATA else results
-
-
-class QiskitBuilderWrapper:
-    """A wrapped around the Qiskit builder to smoothly integrate into the pipeline API.
-
-    A mismatch in the API between the :class:`QuantumExecutionEngine` and
-    :class:`QiskitEngine` means that we can't easily implement Qiskit into pipelines: this
-    is a little "hack" to make the API match.
-    """
-
-    def __init__(self, builder: QiskitBuilder):
-        self.builder = builder
-
-    @property
-    def instructions(self):
-        return self.builder
-
-    @property
-    def calibration_id(self):
-        return ""

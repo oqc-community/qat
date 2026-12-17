@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: BSD-3-Clause
-# Copyright (c) 2025 Oxford Quantum Circuits Ltd
+# Copyright (c) 2025-2026 Oxford Quantum Circuits Ltd
 
 import re
 from typing import Any
@@ -8,7 +8,7 @@ import numpy as np
 from compiler_config.config import CompilerConfig
 
 from qat.core.pass_base import TransformPass
-from qat.purr.backends.qiskit_simulator import QiskitBuilder
+from qat.purr.backends.qiskit_simulator import QiskitBuilder, QiskitHardwareModel
 from qat.purr.compiler.error_mitigation.readout_mitigation import get_readout_mitigation
 from qat.purr.compiler.instructions import Assign, is_generated_name
 
@@ -25,6 +25,10 @@ class QiskitErrorMitigation(TransformPass):
 
     # the pattern assign variables should follow
     index_pattern = re.compile(r"(.*)\[(?P<clbit_index>[0-9]+)\]_(?P<qubit_index>[0-9]+)")
+
+    def __init__(self, model: QiskitHardwareModel):
+        """:param model: The hardware model holding the readout mitigation calibration."""
+        self.model = model
 
     def run(
         self,

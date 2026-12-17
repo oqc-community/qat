@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: BSD-3-Clause
-# Copyright (c) 2025 Oxford Quantum Circuits Ltd
+# Copyright (c) 2025-2026 Oxford Quantum Circuits Ltd
 import numpy as np
 import pytest
 from compiler_config.config import CompilerConfig
@@ -19,7 +19,7 @@ class TestQiskitErrorMitigation:
 
     def test_skipped_with_no_config(self):
         results = {"b": {"11": 500, "00": 500}}
-        results = QiskitErrorMitigation().run(
+        results = QiskitErrorMitigation(None).run(
             results, compiler_config=CompilerConfig(), package=None
         )
         assert results == results
@@ -32,7 +32,7 @@ class TestQiskitErrorMitigation:
         results = {"b": {"11": 500, "00": 500}, "c": {"1": 1000}}
         config = CompilerConfig(error_mitigation=True)
         with pytest.raises(ValueError, match="Cannot have multiple registers"):
-            QiskitErrorMitigation().run(results, compiler_config=config, package=None)
+            QiskitErrorMitigation(None).run(results, compiler_config=config, package=None)
 
 
 class TestQiskitStripMetadata:

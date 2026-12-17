@@ -1,10 +1,9 @@
 # SPDX-License-Identifier: BSD-3-Clause
-# Copyright (c) 2025 Oxford Quantum Circuits Ltd
+# Copyright (c) 2025-2026 Oxford Quantum Circuits Ltd
 from qat.backend.fallthrough import FallthroughBackend
 from qat.core.pass_base import PassManager
 from qat.frontend import AutoFrontend
 from qat.middleend import CustomMiddleend
-from qat.middleend.passes.purr.transform import QiskitInstructionsWrapper
 from qat.middleend.passes.purr.validation import (
     HardwareConfigValidity,
     QiskitResultsFormatValidation,
@@ -20,12 +19,7 @@ log = get_default_logger()
 
 
 def middleend_pipeline(model: QiskitHardwareModel) -> PassManager:
-    return (
-        PassManager()
-        | QiskitResultsFormatValidation()
-        | HardwareConfigValidity(model)
-        | QiskitInstructionsWrapper()
-    )
+    return PassManager() | QiskitResultsFormatValidation() | HardwareConfigValidity(model)
 
 
 class LegacyQiskitCompilePipeline(UpdateablePipeline):
