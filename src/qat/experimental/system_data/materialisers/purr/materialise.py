@@ -93,8 +93,8 @@ _RESET_DEFAULT_ORDER = ("passive", "ddrop")
 
 
 # QBlox hardware models expose readout as a single combined "macq" pulse channel that
-# carries both the measure and acquire pulse channels.  We normalise the payload by
-# splitting the channels (see ``_split_combined_readout_channels``).
+# carries both the measure and acquire pulse channels.  We keep it and add split copies
+# beside it (see ``_split_combined_readout_channels``).
 _QBLOX_COMBINED_READOUT_RENAMES: dict[str, list[str]] = {
     "macq": ["measure", "acquire"],
 }
@@ -299,12 +299,14 @@ def _renamed_channel_value(value: Any, old_suffix: str, new_suffix: str) -> Any:
 
 
 def _split_combined_readout_channels(node: Any) -> Any:
-    """Split QBlox combined ``macq`` readout channels into ``measure``/``acquire``.
+    """Add split ``measure``/``acquire`` channels beside each QBlox ``macq`` channel.
 
-    QBlox hardware models combines the ``acquire`` and ``measure`` pulse channels into
-    a single ``macq`` readout channel, to match hardware requirements. To keep
-    materialise consistent we need to split these channels to match the schemas
-    data structure.
+    QBlox hardware models combine the ``acquire`` and ``measure`` pulse channels into
+    a single ``macq`` readout channel, to match hardware requirements. Each ``macq``
+    channel is kept, so it materialises as one combined channel carrying the measure
+    waveform, acquire settings and post-process method. Split ``measure`` and
+    ``acquire`` copies are added beside it for the importer's two read-out frames; they
+    go once a read-out is one frame (COMPILER-1741).
 
     The transform is applied recursively so it catches the resonator wherever PuRR reads
     it: both as a top-level ``quantum_devices`` entry and as an inline ``measure_device``
@@ -325,7 +327,7 @@ def _split_combined_readout_channels(node: Any) -> Any:
             if rename is None:
                 continue
             old_suffix, new_suffixes = rename
-            value = pulse_channels.pop(key)
+            value = pulse_channels[key]
             for new_suffix in new_suffixes:
                 new_key = _replace_suffix(key, old_suffix, new_suffix)
                 pulse_channels[new_key] = _renamed_channel_value(

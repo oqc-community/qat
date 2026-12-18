@@ -3,7 +3,11 @@
 
 import pytest
 
+from qat.experimental.system_data.canonical.schema import LinearMapToRealMethodData
 from qat.experimental.system_data.materialisers.errors import SourceValidationError
+from qat.experimental.system_data.materialisers.purr.materialisers.postprocess import (
+    _build_post_process_method,
+)
 from qat.experimental.system_data.materialisers.purr.validators.postprocess import (
     _validate_max_likelihood_post_process_method_payload,
 )
@@ -43,3 +47,18 @@ def test_validate_max_likelihood_post_process_method_payload_accepts_boundary_p_
             method_payload=payload,
             path_root="$.quantum_devices.Q0.post_process_method",
         )
+
+
+_QUBIT_PAYLOAD = {"id": "Q0", "mean_z_map_args": [1.0, 0.0]}
+
+
+@pytest.mark.parametrize("pulse_key", ["acquire", "macq"])
+def test_build_post_process_method_returns_method_for_readout_keys(pulse_key):
+    method = _build_post_process_method(_QUBIT_PAYLOAD, pulse_key)
+
+    assert method == LinearMapToRealMethodData(mean_z_map_args=(1.0 + 0j, 0.0 + 0j))
+
+
+@pytest.mark.parametrize("pulse_key", ["measure", "drive"])
+def test_build_post_process_method_returns_none_for_other_keys(pulse_key):
+    assert _build_post_process_method(_QUBIT_PAYLOAD, pulse_key) is None

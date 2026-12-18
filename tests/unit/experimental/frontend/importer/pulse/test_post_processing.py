@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # Copyright (c) 2026 Oxford Quantum Circuits Ltd
+import json
 import warnings
 
 import pytest
@@ -11,10 +12,31 @@ from qat.experimental.frontend.importer.pulse.post_processing import (
     PostProcessingFactory,
     _build_post_select_op,
 )
+from qat.experimental.system_data.materialisers.boundary import materialise
 from qat.experimental.system_data.pulse.post_processing import (
     DiscriminateData,
     PostProcessingView,
 )
+
+
+@pytest.fixture
+def qblox_post_processing_with_max_likelihood_on_q0(testpath) -> PostProcessingView:
+    """Post-processing of the real Qblox calibration, with Q0 max-likelihood calibrated."""
+
+    payload = json.loads(
+        (testpath / "files" / "calibrations" / "qblox_calibration.json").read_text()
+    )
+    q0 = payload["py/state"]["quantum_devices"]["Q0"]["py/state"]
+    q0.pop("mean_z_map_args")
+    q0["post_process_method"] = {
+        "method": "max_likelihood",
+        "states": {"0": {"location": 1.0}, "1": {"location": -1.0}},
+        "noise_est": 1.0,
+        "p_min": 0.0,
+    }
+    return PostProcessingView.derive(
+        materialise(source_payload=payload, source_additional_data={})
+    )
 
 
 def _make_discriminate_data(
@@ -195,6 +217,16 @@ class TestPostProcessingFactoryPolicyFor:
             channel_id="ch0", discriminate_data=_make_discriminate_data(1.0, 0.0, ())
         )
         assert PostProcessingFactory(pp).policy_for("ch0") is None
+
+    def test_resolves_the_combined_readout_channel(
+        self, qblox_post_processing_with_max_likelihood_on_q0
+    ):
+        factory = PostProcessingFactory(qblox_post_processing_with_max_likelihood_on_q0)
+
+        policy = factory.policy_for("R0.macq")
+
+        assert isinstance(policy, MaximumLikelihoodPolicyAttr)
+        assert policy == factory.policy_for("R0.acquire")
 
     def test_returns_maximum_likelihood_policy(self):
         pp = _make_post_processing(

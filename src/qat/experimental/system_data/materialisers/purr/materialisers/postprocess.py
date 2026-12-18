@@ -18,6 +18,9 @@ logger = get_logger(__name__)
 
 _POST_PROCESS_METHOD_LINEAR = "linear_map_complex_to_real"
 _POST_PROCESS_METHOD_MAX_LIKELIHOOD = "max_likelihood"
+# Pulse keys whose mode acquires, so carries acquire settings and the qubit's post-process
+# method: the split ``acquire`` channel and the combined Qblox ``macq`` read-out channel.
+_ACQUIRING_PULSE_KEYS = frozenset({"acquire", "macq"})
 
 
 def _raise_post_process_integrity_error(
@@ -240,15 +243,16 @@ def _parse_post_process_method_payload(raw_method: Any) -> PostProcessMethodData
 def _build_post_process_method(qubit_payload: dict[str, Any], pulse_key: str):
     """Build canonical post-processing metadata when the PuRR payload exposes it.
 
-    Returns ``None`` only when no post-process method is applicable for the mode.
-    If a modern ``post_process_method`` payload is explicitly provided but malformed,
-    a materialiser integrity error is raised rather than silently falling back.
+    Only the acquiring modes, ``acquire`` and the combined Qblox ``macq``, carry a
+    post-process method; every other mode gets ``None``. If a modern
+    ``post_process_method`` payload is explicitly provided but malformed, a materialiser
+    integrity error is raised rather than silently falling back.
 
     :raises MaterialisationIntegrityError: If explicit post-process payload fields are
         malformed.
     """
 
-    if pulse_key != "acquire":
+    if pulse_key not in _ACQUIRING_PULSE_KEYS:
         return None
 
     qubit_id = qubit_payload.get("id", "<unknown>")

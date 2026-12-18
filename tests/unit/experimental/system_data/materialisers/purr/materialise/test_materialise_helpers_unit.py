@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # Copyright (c) 2026 Oxford Quantum Circuits Ltd
+import json
 from copy import deepcopy
 from types import SimpleNamespace
 
@@ -10,6 +11,7 @@ from qat.experimental.system_data.canonical.schema import (
     OperationReferenceStepData,
     OperationVariantData,
 )
+from qat.experimental.system_data.materialisers.boundary import materialise
 from qat.experimental.system_data.materialisers.errors import (
     SourceConsistencyError,
     SourceValidationError,
@@ -289,7 +291,7 @@ def test_materialise_helper_functions_and_version_error_paths(monkeypatch):
         )
 
 
-def test_split_combined_readout_channels_splits_top_level_macq():
+def test_split_combined_readout_channels_keeps_macq_and_adds_split_channels():
     node = {
         "pulse_channels": {
             "macq": {"pulse_channel": {"id": "R0.macq"}},
@@ -300,7 +302,8 @@ def test_split_combined_readout_channels_splits_top_level_macq():
     result = purr_materialise._split_combined_readout_channels(node)
 
     pulse_channels = result["pulse_channels"]
-    assert "macq" not in pulse_channels
+    # The combined channel is kept, with its id unchanged, beside its split copies.
+    assert pulse_channels["macq"] == {"pulse_channel": {"id": "R0.macq"}}
     assert pulse_channels["measure"] == {"pulse_channel": {"id": "R0.measure"}}
     assert pulse_channels["acquire"] == {"pulse_channel": {"id": "R0.acquire"}}
     # Unrelated channels are preserved untouched.
@@ -323,10 +326,10 @@ def test_split_combined_readout_channels_recurses_into_nested_structures():
     result = purr_materialise._split_combined_readout_channels(node)
 
     inline_channels = result["quantum_devices"]["Q0"]["measure_device"]["pulse_channels"]
-    assert set(inline_channels) == {"measure", "acquire"}
+    assert set(inline_channels) == {"macq", "measure", "acquire"}
 
     list_channels = result["resonators"][0]["pulse_channels"]
-    assert set(list_channels) == {"measure", "acquire"}
+    assert set(list_channels) == {"macq", "measure", "acquire"}
 
 
 def test_split_combined_readout_channels_leaves_untouched_and_does_not_mutate():
@@ -360,10 +363,12 @@ def test_split_combined_readout_channels_does_not_mutate_input_with_macq():
     original = deepcopy(node)
 
     result = purr_materialise._split_combined_readout_channels(node)
+    kept = result["pulse_channels"]["macq"]
     measure = result["pulse_channels"]["measure"]
     acquire = result["pulse_channels"]["acquire"]
 
     assert node == original
+    assert kept["pulse_channel"]["extras"] is not macq["pulse_channel"]["extras"]
     assert measure["pulse_channel"]["extras"] is not acquire["pulse_channel"]["extras"]
     assert measure["pulse_channel"]["extras"] is not macq["pulse_channel"]["extras"]
 
@@ -383,7 +388,7 @@ def test_split_combined_readout_channels_overwrites_existing_measure_and_acquire
     result = purr_materialise._split_combined_readout_channels(node)
 
     pulse_channels = result["pulse_channels"]
-    assert "macq" not in pulse_channels
+    assert pulse_channels["macq"] == {"id": "macq"}
     # The split now replaces any pre-existing role channels with the ones derived from the
     # combined ``macq`` channel rather than preserving them.
     assert pulse_channels["measure"] == {"id": "measure"}
@@ -396,7 +401,7 @@ def test_split_combined_readout_channels_handles_non_dict_macq_payloads():
     result = purr_materialise._split_combined_readout_channels(node)
 
     pulse_channels = result["pulse_channels"]
-    assert "macq" not in pulse_channels
+    assert pulse_channels["macq"] == "bad-shape"
     assert pulse_channels["measure"] == "bad-shape"
     assert pulse_channels["acquire"] == "bad-shape"
 
@@ -407,7 +412,7 @@ def test_split_combined_readout_channels_handles_non_dict_pulse_channel_entry():
     result = purr_materialise._split_combined_readout_channels(node)
 
     pulse_channels = result["pulse_channels"]
-    assert "macq" not in pulse_channels
+    assert pulse_channels["macq"] == {"pulse_channel": "bad-shape"}
     assert pulse_channels["measure"] == {"pulse_channel": "bad-shape"}
     assert pulse_channels["acquire"] == {"pulse_channel": "bad-shape"}
 
@@ -455,10 +460,68 @@ def test_prepare_ingress_splits_combined_readout_channels():
     )
 
     resonator_channels = enriched["quantum_devices"]["R0"]["pulse_channels"]
-    assert "macq" not in resonator_channels
-    assert set(resonator_channels) == {"measure", "acquire"}
+    assert set(resonator_channels) == {"macq", "measure", "acquire"}
     # The drive channel on the qubit is unaffected by the split.
     assert set(enriched["quantum_devices"]["Q0"]["pulse_channels"]) == {"drive"}
+
+
+@pytest.fixture(scope="module")
+def qblox_calibration_data(testpath):
+    """Canonical system data materialised from the real Qblox PuRR calibration."""
+
+    return materialise(
+        source_payload=json.loads(
+            (testpath / "files" / "calibrations" / "qblox_calibration.json").read_text()
+        ),
+        source_additional_data={},
+    )
+
+
+@pytest.mark.parametrize("resonator", ["R0", "R1"])
+def test_qblox_calibration_emits_a_combined_readout_channel_per_macq(
+    qblox_calibration_data, resonator
+):
+    channels = {channel.id: channel for channel in qblox_calibration_data.channels}
+
+    combined = channels[f"{resonator}.macq"]
+    measure = channels[f"{resonator}.measure"]
+    assert combined.port_id == measure.port_id
+    assert combined.frequency == measure.frequency
+
+
+@pytest.mark.parametrize("qubit, resonator", [("Q0", "R0"), ("Q1", "R1")])
+def test_qblox_combined_readout_mode_carries_measure_acquire_and_post_process(
+    qblox_calibration_data, qubit, resonator
+):
+    qubit_data = next(q for q in qblox_calibration_data.qubits if q.id == qubit)
+    modes = {mode.id: mode for mode in qubit_data.modes}
+
+    combined = modes["readout_macq"]
+    measure = modes["readout_measure"]
+    acquire = modes["readout_acquire"]
+    assert combined.channel_id == f"{resonator}.macq"
+    assert combined.waveform_definitions == measure.waveform_definitions
+    assert combined.waveform_definitions
+    assert combined.acquire_definitions == acquire.acquire_definitions
+    assert combined.acquire_definitions
+    assert combined.post_process_method == acquire.post_process_method
+    assert combined.post_process_method is not None
+
+
+@pytest.mark.parametrize("qubit, resonator", [("Q0", "R0"), ("Q1", "R1")])
+def test_qblox_calibration_keeps_split_readout_channels_and_modes(
+    qblox_calibration_data, qubit, resonator
+):
+    channel_ids = {channel.id for channel in qblox_calibration_data.channels}
+    assert {f"{resonator}.measure", f"{resonator}.acquire"} <= channel_ids
+
+    qubit_data = next(q for q in qblox_calibration_data.qubits if q.id == qubit)
+    modes = {mode.id: mode for mode in qubit_data.modes}
+    assert modes["readout_measure"].channel_id == f"{resonator}.measure"
+    assert modes["readout_measure"].acquire_definitions is None
+    assert modes["readout_measure"].post_process_method is None
+    assert modes["readout_acquire"].channel_id == f"{resonator}.acquire"
+    assert modes["readout_acquire"].waveform_definitions == ()
 
 
 def test_materialiser_preserves_explicit_empty_configuration_lists():

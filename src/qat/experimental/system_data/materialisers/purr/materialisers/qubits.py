@@ -28,6 +28,7 @@ from qat.experimental.system_data.materialisers.purr.materialisers.common import
     _seconds_to_picoseconds,
 )
 from qat.experimental.system_data.materialisers.purr.materialisers.postprocess import (
+    _ACQUIRING_PULSE_KEYS,
     _build_post_process_method,
 )
 from qat.experimental.utils.logging import get_logger
@@ -312,7 +313,7 @@ def _build_acquire_definitions_for_mode(
 ) -> tuple[AcquireDefinitionData, ...] | None:
     """Build canonical acquisition definitions for readout/acquire modes."""
 
-    if pulse_key not in {"acquire", "macq"}:
+    if pulse_key not in _ACQUIRING_PULSE_KEYS:
         return None
 
     acquire_payload = qubit_payload.get("measure_acquire")

@@ -2,6 +2,7 @@
 # Copyright (c) 2026 Oxford Quantum Circuits Ltd
 
 import itertools
+import json
 import os
 import subprocess
 import sys
@@ -15,12 +16,14 @@ from qat.experimental.conversion.pulse_to_q1.qblox_configuration.allocation impo
 from qat.experimental.conversion.pulse_to_q1.qblox_configuration.reconciliation import (
     reconcile_configurations,
 )
+from qat.experimental.system_data.hardware.qblox import DEFAULT_QBLOX_TARGET
 from qat.experimental.system_data.hardware.qblox.configuration import (
     QbloxSuppliedConfiguration,
     supplied_configurations,
 )
 from qat.experimental.system_data.hardware.qblox.models import QbloxModuleKind
 from qat.experimental.system_data.hardware.qblox.view import QbloxHardwareView
+from qat.experimental.system_data.materialisers.boundary import materialise
 
 from tests.unit.experimental.conversion.pulse_to_q1.qblox_configuration.helpers import (
     canonical_data,
@@ -183,6 +186,66 @@ def test_port_supplying_no_bank_is_rejected():
 def test_port_without_supplied_configuration_is_rejected():
     with pytest.raises(ValueError, match="supplies no sequencer bank"):
         _allocate([None])
+
+
+@pytest.fixture(scope="module")
+def qblox_calibration_configurations(testpath):
+    """Reconciled module configurations of the real Qblox PuRR calibration."""
+
+    data = materialise(
+        source_payload=json.loads(
+            (testpath / "files" / "calibrations" / "qblox_calibration.json").read_text()
+        ),
+        source_additional_data={},
+    )
+    return reconcile_configurations(
+        QbloxHardwareView.derive(data), supplied_configurations(data)
+    )
+
+
+def test_combined_readout_channel_is_not_allocated_when_unused(
+    qblox_calibration_configurations,
+):
+    # The split channels today's importer drives.
+    used_channel_ids = {
+        f"{device}.{role}"
+        for device, roles in (
+            ("Q0", ("drive", "second_state")),
+            ("Q1", ("drive", "second_state")),
+            ("R0", ("measure", "acquire")),
+            ("R1", ("measure", "acquire")),
+        )
+        for role in roles
+    }
+
+    placements = allocate_sequencers(qblox_calibration_configurations, used_channel_ids)
+
+    bound_channel_ids = {
+        binding.channel_id
+        for configuration in qblox_calibration_configurations.values()
+        for binding in configuration.module_view.channel_bindings
+    }
+    # The combined channels are calibrated on their ports, yet take no sequencer.
+    assert {"R0.macq", "R1.macq"} <= bound_channel_ids
+    assert set(placements) == used_channel_ids
+
+
+@pytest.mark.parametrize(
+    "channel_id, port_id", [("R0.macq", "A-CH-QRM-RF-14"), ("R1.macq", "B-CH-QRM-RF-14")]
+)
+def test_combined_readout_channel_is_placed_on_a_readout_sequencer_of_its_port(
+    qblox_calibration_configurations, channel_id, port_id
+):
+    placement = allocate_sequencers(qblox_calibration_configurations, {channel_id})[
+        channel_id
+    ]
+
+    module_configuration = qblox_calibration_configurations[placement.module_location]
+    assert placement.port_id == port_id
+    assert placement.sequencer_index in module_configuration.sequencer_banks[port_id]
+    assert DEFAULT_QBLOX_TARGET.is_readout_sequencer(
+        module_configuration.module_view.kind, placement.sequencer_index
+    )
 
 
 def _two_channels_sharing_a_bank():

@@ -35,6 +35,8 @@ from qat.experimental.dialect.q1.ir.reg_desc import Registers
 from qat.experimental.dialect.q1_sequence.ir.attrs import (
     ModuleConfigAttr,
     SequencerConfigAttr,
+    ThresholdedAcquireConfigAttr,
+    UnweightedAcquireConfigAttr,
     make_module_config,
     make_sequencer_config,
 )
@@ -60,8 +62,9 @@ from tests.unit.experimental.conversion.pulse_to_q1.qblox_configuration.helpers 
 
 CALIBRATION_FILE = Path("tests/files/calibrations/qblox_calibration.json")
 
-# Every calibrated channel of ``qblox_calibration.json`` and the port it is driven through.
-# Binding all of them at once lets allocation assign each its canonical module-wide index.
+# Every channel of ``qblox_calibration.json`` today's importer drives, and its port. The
+# combined ``R0.macq`` / ``R1.macq`` read-out channels are calibrated too, but not driven
+# yet. Binding these at once lets allocation assign each its canonical module-wide index.
 _CALIBRATION_CHANNELS = [
     ("Q0.drive", "A-CH-QCM-RF-2"),
     ("Q0.second_state", "A-CH-QCM-RF-2"),
@@ -822,6 +825,47 @@ def test_a_real_calibration_binds_every_channel_end_to_end(
     assert sequence.module_config.local_oscillators.data
     assert sequence.sequencer_config.connections is not None
     assert int(channels[channel_id].frequency) == carrier
+
+
+def _with_readout_acquisition_values(node, under_readout_module=False):
+    """Set integration length and thresholding on every QRM-RF sequencer of a payload.
+
+    The calibration leaves them ``null``, so nothing would show they resolve.
+    """
+
+    if isinstance(node, dict):
+        py_object = node.get("py/object", "")
+        if under_readout_module and py_object.endswith("SquareWeightAcq"):
+            node["integration_length"] = 1024
+        if under_readout_module and py_object.endswith("ThresholdedAcqConfig"):
+            node["rotation"] = 30.0
+            node["threshold"] = 0.25
+        for key, value in node.items():
+            _with_readout_acquisition_values(value, under_readout_module or "QRM" in key)
+    elif isinstance(node, list):
+        for value in node:
+            _with_readout_acquisition_values(value, under_readout_module)
+    return node
+
+
+@pytest.mark.parametrize("channel_id", ["R0.macq", "R1.macq"])
+def test_real_calibration_combined_readout_channel_resolves_integration_and_thresholding(
+    channel_id,
+):
+    payload = _with_readout_acquisition_values(json.loads(CALIBRATION_FILE.read_text()))
+    data = materialise(source_payload=payload, source_additional_data={})
+
+    binding = hardware_binding.resolve_sequencer_bindings(
+        hardware_binding.QbloxHardwareView.derive(data),
+        hardware_binding.supplied_configurations(data),
+        [channel_id],
+    )[channel_id]
+
+    config = binding.sequencer_config
+    assert config.unweighted_acquire == UnweightedAcquireConfigAttr(1024)
+    assert config.thresholded_acquire == ThresholdedAcquireConfigAttr(
+        rotation=30.0, threshold=0.25
+    )
 
 
 def test_real_calibration_measure_and_acquire_bind_to_distinct_sequencers():
