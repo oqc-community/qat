@@ -71,6 +71,7 @@ from qat.experimental.dialect.pulse.transforms.waveform_evaluation import (
 from qat.experimental.passes.pass_ordering import OrderedPassPipeline
 from qat.experimental.system_data.canonical.schema import CanonicalSystemData
 from qat.experimental.system_data.pulse.constraints import PulseLevelConstraints
+from qat.experimental.system_data.view_provider import ViewProvider
 
 
 class PulsePipelineManager:
@@ -84,14 +85,16 @@ class PulsePipelineManager:
         self.constraints = constraints
 
     @classmethod
-    def from_canonical_data(cls, data: CanonicalSystemData) -> PulsePipelineManager:
-        """Construct a manager by deriving constraints from canonical system data.
+    def from_canonical_data(
+        cls, data: CanonicalSystemData | ViewProvider
+    ) -> PulsePipelineManager:
+        """Construct a manager with the pulse constraints for a system snapshot.
 
-        :param data: The canonical hardware description.
-        :returns: A new :class:`PulsePipelineManager` whose constraints are derived from
-            *data*.
+        :param data: Canonical hardware data or a shared provider for its views.
+        :returns: A manager with the snapshot's pulse constraints.
         """
-        return cls(constraints=PulseLevelConstraints.derive(data))
+        views = ViewProvider.of(data)
+        return cls(constraints=views.get(PulseLevelConstraints))
 
     def build_default_pipeline(self) -> OrderedPassPipeline:
         """Build the default pulse-level preprocessing pipeline.

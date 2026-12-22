@@ -78,6 +78,7 @@ from qat.experimental.system_data.hardware.qblox import (
     DEFAULT_QBLOX_TARGET,
     QbloxTargetDescription,
 )
+from qat.experimental.system_data.view_provider import ViewProvider
 
 
 @dataclass(frozen=True)
@@ -644,7 +645,7 @@ class _Q1AllocationPolicy:
 
 
 def create_qblox_configured_q1_pipeline(
-    canonical_data: CanonicalSystemData,
+    canonical_data: CanonicalSystemData | ViewProvider,
     target_data: QbloxTargetDescription = DEFAULT_QBLOX_TARGET,
     enforce_allocation_invariants: bool = False,
 ) -> PassPipeline:
@@ -672,7 +673,7 @@ def create_qblox_configured_q1_pipeline(
     Default callers retain the explicit checkpoints, and the separate Qblox emission
     gate is unchanged in both modes.
 
-    :param canonical_data: Canonical hardware data used for physical binding.
+    :param canonical_data: Canonical hardware data or a shared provider for its views.
     :param target_data: Qblox limits used by Q1 lowering and final verification.
     :param enforce_allocation_invariants: Select runner-owned successful-output
         verification instead of the three scheduled allocation checkpoints.

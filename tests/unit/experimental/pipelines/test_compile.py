@@ -34,6 +34,7 @@ from qat.experimental.system_data.hardware.qblox import (
     DEFAULT_QBLOX_TARGET,
     QbloxHardwareView,
 )
+from qat.experimental.system_data.view_provider import ViewProvider
 from qat.ir.measure import AcquireMode, Discriminate, PostSelect
 from qat.pipelines.pipeline import CompilePipeline
 
@@ -145,6 +146,23 @@ class TestExperimentalQbloxCompilePipeline:
         assert pipeline.target_data is target_data
         assert pipeline.backend.target_data is target_data
 
+    def test_backend_and_binding_share_the_hardware_view(
+        self, canonical_model_qblox, mocker
+    ):
+        derive = mocker.spy(QbloxHardwareView, "derive")
+        pipeline = ExperimentalQbloxCompilePipeline(
+            config=ExperimentalQbloxCompilePipelineConfig(),
+            model=canonical_model_qblox,
+        )
+
+        # A shot loop with no frames reaches binding but cannot emit any sequences.
+        with pytest.raises(PassFailedException, match="requires at least one top-level"):
+            pipeline.pipeline.backend.emit(ModuleOp([_kernel_with_shot_loop(1)]))
+
+        derive.assert_called_once_with(
+            canonical_model_qblox, target_data=DEFAULT_QBLOX_TARGET
+        )
+
     def test_backend_emits_executable_with_runtime_payload(
         self, canonical_model_qblox, mocker
     ):
@@ -167,31 +185,41 @@ class TestExperimentalQbloxCompilePipeline:
         )
         backend = ExperimentalQbloxBackend(canonical_model_qblox)
         module = ModuleOp([_kernel_with_shot_loop(1)])
+        second_module = ModuleOp([_kernel_with_shot_loop(2)])
 
         executable = backend.emit(module, metadata={"revision": 1})
+        second_executable = backend.emit(second_module, metadata={"revision": 1})
 
-        lowering_factory.assert_called_once_with(
-            canonical_model_qblox, DEFAULT_QBLOX_TARGET
-        )
-        lowering.apply.assert_called_once()
-        emitter.assert_called_once_with(
+        lowering_factory.assert_called_once()
+        views, target = lowering_factory.call_args.args
+        assert isinstance(views, ViewProvider)
+        assert views.system_data is canonical_model_qblox
+        assert target is DEFAULT_QBLOX_TARGET
+        assert [call.args[1] for call in lowering.apply.call_args_list] == [
             module,
-            hardware_view,
-            DEFAULT_QBLOX_TARGET,
-            metadata={"revision": 1},
-        )
+            second_module,
+        ]
+        assert emitter.call_args_list == [
+            mocker.call(
+                module, hardware_view, DEFAULT_QBLOX_TARGET, metadata={"revision": 1}
+            ),
+            mocker.call(
+                second_module, hardware_view, DEFAULT_QBLOX_TARGET, metadata={"revision": 1}
+            ),
+        ]
         assert isinstance(executable, Executable)
         assert executable.programs == [program]
         assert executable.calibration_id == canonical_model_qblox.calibration_id
+        assert second_executable.shots == 2
 
     def test_backend_verifies_pulse_ir_before_q1_lowering(
         self, canonical_model_qblox, mocker
     ):
         """Invalid Pulse structure fails before the configured Q1 pipeline runs."""
 
-        lowering_factory = mocker.patch(
+        lowering = mocker.patch(
             "qat.experimental.backend.qblox.backend.create_qblox_configured_q1_pipeline"
-        )
+        ).return_value
         module = ModuleOp(
             [KernelOp("program", ((), ()), Region(Block([ReturnOp(), ReturnOp()])))]
         )
@@ -199,7 +227,7 @@ class TestExperimentalQbloxCompilePipeline:
         with pytest.raises(PassFailedException, match="failed verification"):
             ExperimentalQbloxBackend(canonical_model_qblox).emit(module)
 
-        lowering_factory.assert_not_called()
+        lowering.apply.assert_not_called()
 
     def test_backend_attaches_results_processing_metadata(
         self, canonical_model_qblox, mocker

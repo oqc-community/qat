@@ -24,7 +24,7 @@ module constraints.
 """
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from xdsl.context import Context
 from xdsl.dialects import scf
@@ -60,6 +60,7 @@ from qat.experimental.system_data.hardware.qblox.target import (
     QbloxTargetDescription,
 )
 from qat.experimental.system_data.hardware.qblox.view import QbloxHardwareView
+from qat.experimental.system_data.view_provider import ViewProvider
 
 
 @dataclass(frozen=True)
@@ -71,11 +72,18 @@ class QbloxHardwareBindingPass(OrderedPass, ModulePass):
     allocated instrument, slot, and sequencer index on the sequence, and attaches the
     resolved sequencer and module configuration. Existing program-owned acquisition
     configuration is preserved by merging it with the resolved configuration during binding.
+
+    :param canonical_data: Canonical data or a shared provider for its views.
+    :param target_data: Qblox limits used for binding.
     """
 
     name = "qblox-hardware-binding"
-    canonical_data: CanonicalSystemData
+    canonical_data: CanonicalSystemData | ViewProvider
     target_data: QbloxTargetDescription = DEFAULT_QBLOX_TARGET
+    _views: ViewProvider = field(init=False, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "_views", ViewProvider.of(self.canonical_data))
 
     def required_predecessors(self) -> frozenset[type[ModulePass]]:
         return frozenset({Q1OutliningPass})
@@ -92,13 +100,13 @@ class QbloxHardwareBindingPass(OrderedPass, ModulePass):
             if isinstance(sequence_op, SequenceOp)
         ]
         try:
-            hardware_view = QbloxHardwareView.derive(self.canonical_data, self.target_data)
+            hardware_view = self._views.get(QbloxHardwareView, target_data=self.target_data)
             sequence_channel_ids = self._sequence_channel_ids(
                 sequence_ops, hardware_view.channel_bindings
             )
             sequence_bindings = resolve_sequencer_bindings(
                 hardware_view,
-                supplied_configurations(self.canonical_data),
+                supplied_configurations(self._views.system_data),
                 sequence_channel_ids,
                 self.target_data,
             )

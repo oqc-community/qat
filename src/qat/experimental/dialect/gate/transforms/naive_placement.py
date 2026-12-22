@@ -5,7 +5,7 @@
 The pass uses a naive placement approach to assign qubits.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import auto
 
 from xdsl.context import Context
@@ -27,6 +27,7 @@ from qat.experimental.dialect.gate.ir.ops import AllocateQubitOp, TwoQubitGate
 from qat.experimental.passes.pass_ordering import OrderedPass
 from qat.experimental.system_data.circuit.qubits import QubitView
 from qat.experimental.system_data.circuit.topology import TopologyView
+from qat.experimental.system_data.view_provider import ViewProvider
 
 
 class PlacementPolicy(StrEnum):
@@ -78,13 +79,17 @@ class NaiveQubitPlacementPass(OrderedPass, ModulePass):
     input module must be valid, as for any xDSL pass.
 
     The pass validates up front so the module is left unchanged if validation fails.
+
+    :param views: Provider for the qubit and topology views used by placement.
     """
 
     name = "gate.naive-qubit-placement"
 
-    qubit_view: QubitView
+    views: ViewProvider = field(repr=False)
     policy: PlacementPolicy
     explicit_qubit_ids: tuple[str, ...] | None = None
+    _qubit_view: QubitView = field(init=False, repr=False, compare=False)
+    _topology_view: TopologyView | None = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if self.policy is PlacementPolicy.explicit and self.explicit_qubit_ids is None:
@@ -96,16 +101,20 @@ class NaiveQubitPlacementPass(OrderedPass, ModulePass):
             raise ValueError(
                 f"explicit_qubit_ids is only used by the explicit policy, not {self.policy}"
             )
+        qubit_view = self.views.get(QubitView)
         if self.policy is PlacementPolicy.explicit:
             if len(set(self.explicit_qubit_ids)) != len(self.explicit_qubit_ids):
                 raise ValueError(
                     f"explicit_qubit_ids must be unique, but got {self.explicit_qubit_ids}"
                 )
             for str_id in self.explicit_qubit_ids:
-                if str_id not in self.qubit_view.qubits:
+                if str_id not in qubit_view.qubits:
                     raise ValueError(
                         f"explicit qubit id {str_id} is not present in the qubit view"
                     )
+        topology = self.views.get(TopologyView) if qubit_view.interactions else None
+        object.__setattr__(self, "_qubit_view", qubit_view)
+        object.__setattr__(self, "_topology_view", topology)
 
     @staticmethod
     def _qubit_value_chain(value: SSAValue) -> list[SSAValue]:
@@ -222,7 +231,7 @@ class NaiveQubitPlacementPass(OrderedPass, ModulePass):
         to the placement policy."""
         match self.policy:
             case PlacementPolicy.as_written:
-                indices = {props.index for props in self.qubit_view.qubits.values()}
+                indices = {props.index for props in self._qubit_view.qubits.values()}
                 qubit_ids = []
                 for k, d in enumerate(d for d in alloc_details if d.is_algorithmic):
                     if not d.place:
@@ -247,7 +256,7 @@ class NaiveQubitPlacementPass(OrderedPass, ModulePass):
                 for str_id, d in zip(self.explicit_qubit_ids, declared, strict=True):
                     if not d.place:
                         continue
-                    qubit_ids.append(self.qubit_view.qubits[str_id].index)
+                    qubit_ids.append(self._qubit_view.qubits[str_id].index)
                 qubit_ids = tuple(qubit_ids)
             case PlacementPolicy.best_coupling:
                 qubit_ids = self._best_coupling_ids(alloc_details, topology_view)
@@ -278,7 +287,7 @@ class NaiveQubitPlacementPass(OrderedPass, ModulePass):
         if len(place) == 1:
             fidelities = {
                 qubit_id: props.measurement_fidelity
-                for qubit_id, props in self.qubit_view.qubits.items()
+                for qubit_id, props in self._qubit_view.qubits.items()
                 if props.measurement_fidelity is not None
             }
             if not fidelities:
@@ -287,17 +296,17 @@ class NaiveQubitPlacementPass(OrderedPass, ModulePass):
                     "qubit in the qubit view has one"
                 )
             best_qubit = max(fidelities, key=fidelities.get)
-            qubit_ids = (self.qubit_view.qubits[best_qubit].index,)
+            qubit_ids = (self._qubit_view.qubits[best_qubit].index,)
         elif len(place) == 2:
-            if len(self.qubit_view.qubits) == 2:
+            if len(self._qubit_view.qubits) == 2:
                 if topology_view is not None and topology_view.nnz == 1:
                     qubit_ids = topology_view.qubit_indices_for_edge(0)
                 else:
                     # This path will only get past the later coupling validation if
                     # the circuit only has single qubit gates
                     qubit_ids = tuple(
-                        self.qubit_view.qubits[qubit_id].index
-                        for qubit_id in self.qubit_view.qubits
+                        self._qubit_view.qubits[qubit_id].index
+                        for qubit_id in self._qubit_view.qubits
                     )
             else:
                 if topology_view is None:
@@ -315,8 +324,8 @@ class NaiveQubitPlacementPass(OrderedPass, ModulePass):
                 )
                 # Note - gate type ignored at present
                 qubit_ids = (
-                    self.qubit_view.qubits[source_id].index,
-                    self.qubit_view.qubits[target_id].index,
+                    self._qubit_view.qubits[source_id].index,
+                    self._qubit_view.qubits[target_id].index,
                 )
         else:
             qubit_ids = ()
@@ -348,7 +357,7 @@ class NaiveQubitPlacementPass(OrderedPass, ModulePass):
         for physical_alloc_detail in physical:
             physical_index = physical_alloc_detail.alloc_op.result.type.index.value.data
             if physical_index not in {
-                props.index for props in self.qubit_view.qubits.values()
+                props.index for props in self._qubit_view.qubits.values()
             }:
                 raise PassFailedException(
                     f"Physical qubit index {physical_index} is not present "
@@ -382,7 +391,7 @@ class NaiveQubitPlacementPass(OrderedPass, ModulePass):
         data.
         """
         id_by_index = {
-            props.index: qubit_id for qubit_id, props in self.qubit_view.qubits.items()
+            props.index: qubit_id for qubit_id, props in self._qubit_view.qubits.items()
         }
         for gate_op in op.walk():
             if not isinstance(gate_op, TwoQubitGate):
@@ -409,12 +418,11 @@ class NaiveQubitPlacementPass(OrderedPass, ModulePass):
         ]
 
         alloc_details = self._analyse_allocs(alloc_ops)
-        topology_view = (
-            TopologyView.derive(self.qubit_view) if self.qubit_view.interactions else None
+        qubit_ids = self._validate_and_generate_qubit_ids(
+            alloc_details, self._topology_view
         )
-        qubit_ids = self._validate_and_generate_qubit_ids(alloc_details, topology_view)
         physical_index_by_value = self._assign_physical_indices(
-            op, qubit_ids, alloc_details, topology_view
+            op, qubit_ids, alloc_details, self._topology_view
         )
 
         place = [d for d in alloc_details if d.place]

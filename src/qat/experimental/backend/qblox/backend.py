@@ -28,24 +28,27 @@ from qat.experimental.system_data.hardware.qblox import (
     QbloxHardwareView,
     QbloxTargetDescription,
 )
+from qat.experimental.system_data.view_provider import ViewProvider
 from qat.ir.measure import Discriminate, PostSelect
 
 
 class ExperimentalQbloxBackend(BaseBackend[QbloxProgram]):
     """Lower pulse IR to configured Q1 IR and emit a Qblox compiler payload.
 
-    :param model: Canonical system data used for physical binding.
+    :param model: Canonical system data or a shared provider for its views.
     :param target_data: Qblox target limits used during lowering.
     """
 
     def __init__(
         self,
-        model: CanonicalSystemData,
+        model: CanonicalSystemData | ViewProvider,
         target_data: QbloxTargetDescription = DEFAULT_QBLOX_TARGET,
-    ):
-        super().__init__(model=model)
+    ) -> None:
+        views = ViewProvider.of(model)
+        super().__init__(model=views.system_data)
         self.target_data = target_data
-        self.hardware_view = QbloxHardwareView.derive(model, target_data)
+        self.hardware_view = views.get(QbloxHardwareView, target_data=target_data)
+        self._q1_pipeline = create_qblox_configured_q1_pipeline(views, target_data)
 
     def emit(
         self,
@@ -118,9 +121,7 @@ class ExperimentalQbloxBackend(BaseBackend[QbloxProgram]):
         for output_variable, post_select in post_selects_by_output.items():
             acquires[output_variable].post_processing.append(post_select)
 
-        create_qblox_configured_q1_pipeline(self.model, self.target_data).apply(
-            Context(), ir
-        )
+        self._q1_pipeline.apply(Context(), ir)
         program = emit_qblox_program(
             ir, self.hardware_view, self.target_data, metadata=metadata
         )

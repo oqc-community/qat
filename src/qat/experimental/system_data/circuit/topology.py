@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Mapping
+from collections.abc import Hashable, Mapping
 from copy import deepcopy
 from dataclasses import dataclass
 from functools import cached_property
@@ -19,6 +19,7 @@ from scipy.sparse import csr_matrix
 
 from qat.experimental.system_data.circuit.qubits import QubitView
 from qat.experimental.system_data.derived.interface import DerivedViewInterface
+from qat.experimental.system_data.view_provider import ViewProvider
 
 
 @dataclass(frozen=True)
@@ -83,6 +84,16 @@ class TopologyView(DerivedViewInterface[QubitView]):
         :returns: Immutable mapping from node id to row index.
         """
         return MappingProxyType({node_id: i for i, node_id in enumerate(self.node_ids)})
+
+    @classmethod
+    def derive_from_provider(cls, views: ViewProvider, **params: Hashable) -> TopologyView:
+        """Build topology from the provider's cached qubit view.
+
+        :param views: Provider for the parent qubit view.
+        :param params: Arguments for deriving the parent qubit view.
+        :returns: The derived topology.
+        """
+        return cls.derive(views.get(QubitView, **params))
 
     @classmethod
     def derive(cls, parent: QubitView, **kwargs) -> TopologyView:
@@ -359,6 +370,18 @@ class ScipyTopologyView(DerivedViewInterface[TopologyView]):
 
     adjacency_matrix: csr_matrix
     gate_fidelity_matrices: Mapping[str, csr_matrix]
+
+    @classmethod
+    def derive_from_provider(
+        cls, views: ViewProvider, **params: Hashable
+    ) -> ScipyTopologyView:
+        """Convert the provider's cached topology to SciPy matrices.
+
+        :param views: Provider for the parent topology.
+        :param params: Arguments for deriving the parent topology.
+        :returns: The SciPy topology.
+        """
+        return cls.derive(views.get(TopologyView, **params))
 
     @classmethod
     def derive(

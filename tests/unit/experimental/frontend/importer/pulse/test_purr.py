@@ -49,6 +49,7 @@ from qat.experimental.dialect.results.ir import (
 from qat.experimental.frontend.importer.pulse.post_processing import PostProcessingFactory
 from qat.experimental.frontend.importer.pulse.purr import PurrImporter
 from qat.experimental.frontend.purr import PurrFrontend
+from qat.experimental.system_data.canonical.schema import CanonicalSystemData
 from qat.experimental.system_data.pulse.post_processing import (
     DiscriminateData,
     PostProcessingView,
@@ -876,7 +877,7 @@ class TestPurrImporterUnsupportedInstructions:
             PurrImporter().build(builder)
 
         with pytest.raises(ValueError, match=expected_message):
-            PurrFrontend(run_purr_pipeline=False).emit(builder)
+            PurrFrontend(CanonicalSystemData(), run_purr_pipeline=False).emit(builder)
 
     @pytest.mark.parametrize(
         ("instruction", "instruction_type"),
@@ -905,7 +906,7 @@ class TestPurrImporterUnsupportedInstructions:
             PurrImporter().build(builder)
 
         with pytest.raises(ValueError, match=expected_message):
-            PurrFrontend(run_purr_pipeline=False).emit(builder)
+            PurrFrontend(CanonicalSystemData(), run_purr_pipeline=False).emit(builder)
 
     @pytest.mark.parametrize(
         "type_", [PostProcessType.MEAN, PostProcessType.DOWN_CONVERT, PostProcessType.MUL]

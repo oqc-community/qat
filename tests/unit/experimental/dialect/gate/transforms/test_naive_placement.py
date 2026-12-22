@@ -33,7 +33,7 @@ from qat.experimental.system_data.canonical.schema import (
     ReadoutProbabilityData,
     TwoQubitGateFidelityData,
 )
-from qat.experimental.system_data.circuit.qubits import QubitView
+from qat.experimental.system_data.view_provider import ViewProvider
 
 from tests.unit.utils.ir import create_context
 
@@ -77,9 +77,10 @@ class TestNaiveQubitPlacementPass:
                 ),
             ),
         )
-        view = QubitView.derive(canonical)
         pass_instance = NaiveQubitPlacementPass(
-            qubit_view=view, policy=policy, explicit_qubit_ids=explicit_qubit_ids
+            views=ViewProvider(canonical),
+            policy=policy,
+            explicit_qubit_ids=explicit_qubit_ids,
         )
         pass_instance.apply(_CONTEXT, module)
 
@@ -117,9 +118,10 @@ class TestNaiveQubitPlacementPass:
         q0 = AllocateAlgorithmicQubitOp()
         module = ModuleOp([q0])
         canonical = CanonicalSystemData(qubits=(QubitData(id="q0", index=0),))
-        view = QubitView.derive(canonical)
         pass_instance = NaiveQubitPlacementPass(
-            qubit_view=view, policy=policy, explicit_qubit_ids=explicit_qubit_ids
+            views=ViewProvider(canonical),
+            policy=policy,
+            explicit_qubit_ids=explicit_qubit_ids,
         )
         pass_instance.apply(_CONTEXT, module)
 
@@ -143,9 +145,10 @@ class TestNaiveQubitPlacementPass:
         free = DeallocateQubitOp(q0.result)
         module = ModuleOp([q0, free])
         canonical = CanonicalSystemData(qubits=(QubitData(id="q0", index=0),))
-        view = QubitView.derive(canonical)
         pass_instance = NaiveQubitPlacementPass(
-            qubit_view=view, policy=policy, explicit_qubit_ids=explicit_qubit_ids
+            views=ViewProvider(canonical),
+            policy=policy,
+            explicit_qubit_ids=explicit_qubit_ids,
         )
         pass_instance.apply(_CONTEXT, module)
 
@@ -171,9 +174,10 @@ class TestNaiveQubitPlacementPass:
         canonical = CanonicalSystemData(
             qubits=(QubitData(id="q0", index=0, readout_probability=self._confusion(0.95)),)
         )
-        view = QubitView.derive(canonical)
         pass_instance = NaiveQubitPlacementPass(
-            qubit_view=view, policy=policy, explicit_qubit_ids=explicit_qubit_ids
+            views=ViewProvider(canonical),
+            policy=policy,
+            explicit_qubit_ids=explicit_qubit_ids,
         )
         pass_instance.apply(_CONTEXT, module)
 
@@ -213,9 +217,10 @@ class TestNaiveQubitPlacementPass:
             ),
             couplings=(),
         )
-        view = QubitView.derive(canonical)
         pass_instance = NaiveQubitPlacementPass(
-            qubit_view=view, policy=policy, explicit_qubit_ids=explicit_qubit_ids
+            views=ViewProvider(canonical),
+            policy=policy,
+            explicit_qubit_ids=explicit_qubit_ids,
         )
         with pytest.raises(
             PassFailedException,
@@ -234,7 +239,7 @@ class TestNaiveQubitPlacementPass:
             qubits=(QubitData(id="q0", index=0), QubitData(id="q1", index=1))
         )
         pass_instance = NaiveQubitPlacementPass(
-            qubit_view=QubitView.derive(canonical), policy=PlacementPolicy.as_written
+            views=ViewProvider(canonical), policy=PlacementPolicy.as_written
         )
         pass_instance.apply(_CONTEXT, module)
 
@@ -253,7 +258,7 @@ class TestNaiveQubitPlacementPass:
         module = ModuleOp([q0, q1, m0, m1])
         canonical = CanonicalSystemData(qubits=(QubitData(id="q0", index=0),))
         pass_instance = NaiveQubitPlacementPass(
-            qubit_view=QubitView.derive(canonical), policy=PlacementPolicy.as_written
+            views=ViewProvider(canonical), policy=PlacementPolicy.as_written
         )
 
         with pytest.raises(
@@ -264,11 +269,12 @@ class TestNaiveQubitPlacementPass:
     def test_explicit_policy_without_explicit_qubit_ids_fails(self):
         # Test that the explicit policy raises an error if explicit_qubit_ids is missing
         canonical = CanonicalSystemData()
-        view = QubitView.derive(canonical)
         with pytest.raises(
             ValueError, match="the explicit policy needs explicit_qubit_ids"
         ):
-            NaiveQubitPlacementPass(qubit_view=view, policy=PlacementPolicy.explicit)
+            NaiveQubitPlacementPass(
+                views=ViewProvider(canonical), policy=PlacementPolicy.explicit
+            )
 
     @pytest.mark.parametrize(
         ("explicit_qubit_ids", "message"),
@@ -285,7 +291,7 @@ class TestNaiveQubitPlacementPass:
         )
         with pytest.raises(ValueError, match=message):
             NaiveQubitPlacementPass(
-                qubit_view=QubitView.derive(canonical),
+                views=ViewProvider(canonical),
                 policy=PlacementPolicy.explicit,
                 explicit_qubit_ids=explicit_qubit_ids,
             )
@@ -300,7 +306,7 @@ class TestNaiveQubitPlacementPass:
             qubits=(QubitData(id="q0", index=3),),
         )
         pass_instance = NaiveQubitPlacementPass(
-            qubit_view=QubitView.derive(canonical),
+            views=ViewProvider(canonical),
             policy=PlacementPolicy.explicit,
             explicit_qubit_ids=("q0",),
         )
@@ -337,9 +343,8 @@ class TestNaiveQubitPlacementPass:
                 ),
             ),
         )
-        view = QubitView.derive(canonical)
         pass_instance = NaiveQubitPlacementPass(
-            qubit_view=view,
+            views=ViewProvider(canonical),
             policy=PlacementPolicy.explicit,
             explicit_qubit_ids=("q0", "q1"),
         )
@@ -375,9 +380,8 @@ class TestNaiveQubitPlacementPass:
                 QubitData(id="q1", index=1),
             )
         )
-        view = QubitView.derive(canonical)
         pass_instance = NaiveQubitPlacementPass(
-            qubit_view=view,
+            views=ViewProvider(canonical),
             policy=PlacementPolicy.explicit,
             explicit_qubit_ids=("q1", "q0"),
         )
@@ -410,9 +414,8 @@ class TestNaiveQubitPlacementPass:
                 QubitData(id="q1", index=1),
             )
         )
-        view = QubitView.derive(canonical)
         pass_instance = NaiveQubitPlacementPass(
-            qubit_view=view,
+            views=ViewProvider(canonical),
             policy=PlacementPolicy.explicit,
             explicit_qubit_ids=("q0",),
         )
@@ -451,9 +454,8 @@ class TestNaiveQubitPlacementPass:
                 QubitData(id="q1", index=1, readout_probability=confusion_q1),
             )
         )
-        view = QubitView.derive(canonical)
         pass_instance = NaiveQubitPlacementPass(
-            qubit_view=view,
+            views=ViewProvider(canonical),
             policy=PlacementPolicy.best_coupling,
         )
         pass_instance.apply(_CONTEXT, module)
@@ -504,9 +506,8 @@ class TestNaiveQubitPlacementPass:
                 ),
             ),
         )
-        view = QubitView.derive(canonical)
         pass_instance = NaiveQubitPlacementPass(
-            qubit_view=view,
+            views=ViewProvider(canonical),
             policy=PlacementPolicy.best_coupling,
         )
         pass_instance.apply(_CONTEXT, module)
@@ -542,7 +543,7 @@ class TestNaiveQubitPlacementPass:
             ),
         )
         pass_instance = NaiveQubitPlacementPass(
-            qubit_view=QubitView.derive(canonical),
+            views=ViewProvider(canonical),
             policy=PlacementPolicy.best_coupling,
         )
         with pytest.raises(PassFailedException, match="uncoupled qubits"):
@@ -586,9 +587,8 @@ class TestNaiveQubitPlacementPass:
                 ),
             ),
         )
-        view = QubitView.derive(canonical)
         pass_instance = NaiveQubitPlacementPass(
-            qubit_view=view,
+            views=ViewProvider(canonical),
             policy=PlacementPolicy.best_coupling,
         )
         with pytest.raises(
@@ -604,9 +604,8 @@ class TestNaiveQubitPlacementPass:
             qubits=(),
             couplings=(),
         )
-        view = QubitView.derive(canonical)
         pass_instance = NaiveQubitPlacementPass(
-            qubit_view=view,
+            views=ViewProvider(canonical),
             policy=PlacementPolicy.best_coupling,
         )
         pass_instance.apply(_CONTEXT, module)
@@ -638,9 +637,8 @@ class TestNaiveQubitPlacementPass:
             ),
             couplings=(),
         )
-        view = QubitView.derive(canonical)
         pass_instance = NaiveQubitPlacementPass(
-            qubit_view=view,
+            views=ViewProvider(canonical),
             policy=PlacementPolicy.best_coupling,
         )
 
@@ -674,9 +672,8 @@ class TestNaiveQubitPlacementPass:
                 ),
             ),
         )
-        view = QubitView.derive(canonical)
         pass_instance = NaiveQubitPlacementPass(
-            qubit_view=view,
+            views=ViewProvider(canonical),
             policy=PlacementPolicy.best_coupling,
         )
 
@@ -710,9 +707,8 @@ class TestNaiveQubitPlacementPass:
                 ),
             ),
         )
-        view = QubitView.derive(canonical)
         pass_instance = NaiveQubitPlacementPass(
-            qubit_view=view,
+            views=ViewProvider(canonical),
             policy=PlacementPolicy.best_coupling,
         )
 
@@ -744,9 +740,8 @@ class TestNaiveQubitPlacementPass:
             ),
             couplings=(),
         )
-        view = QubitView.derive(canonical)
         pass_instance = NaiveQubitPlacementPass(
-            qubit_view=view,
+            views=ViewProvider(canonical),
             policy=PlacementPolicy.best_coupling,
         )
 
@@ -766,9 +761,8 @@ class TestNaiveQubitPlacementPass:
         module = ModuleOp([q0, h, m0])
 
         canonical = CanonicalSystemData(qubits=(QubitData(id="q0", index=0),))
-        view = QubitView.derive(canonical)
         pass_instance = NaiveQubitPlacementPass(
-            qubit_view=view,
+            views=ViewProvider(canonical),
             policy=PlacementPolicy.best_coupling,
         )
         with pytest.raises(
@@ -797,7 +791,7 @@ class TestNaiveQubitPlacementPass:
             ),
         )
         pass_instance = NaiveQubitPlacementPass(
-            qubit_view=QubitView.derive(canonical),
+            views=ViewProvider(canonical),
             policy=PlacementPolicy.best_coupling,
         )
 
@@ -818,7 +812,7 @@ class TestNaiveQubitPlacementPass:
         module = ModuleOp([callee, q0, call, m])
         canonical = CanonicalSystemData(qubits=(QubitData(id="q0", index=0),))
         pass_instance = NaiveQubitPlacementPass(
-            qubit_view=QubitView.derive(canonical), policy=PlacementPolicy.as_written
+            views=ViewProvider(canonical), policy=PlacementPolicy.as_written
         )
 
         with pytest.raises(PassFailedException, match="function signatures"):
@@ -832,7 +826,7 @@ class TestNaiveQubitPlacementPass:
         module = ModuleOp([declaration, call, MeasureOp(call.results[0])])
         canonical = CanonicalSystemData(qubits=(QubitData(id="q0", index=0),))
         pass_instance = NaiveQubitPlacementPass(
-            qubit_view=QubitView.derive(canonical), policy=PlacementPolicy.as_written
+            views=ViewProvider(canonical), policy=PlacementPolicy.as_written
         )
 
         with pytest.raises(PassFailedException, match="function signatures"):
@@ -844,7 +838,7 @@ class TestNaiveQubitPlacementPass:
         module = ModuleOp([declaration, q0, MeasureOp(q0.result)])
         canonical = CanonicalSystemData(qubits=(QubitData(id="q0", index=0),))
         pass_instance = NaiveQubitPlacementPass(
-            qubit_view=QubitView.derive(canonical), policy=PlacementPolicy.as_written
+            views=ViewProvider(canonical), policy=PlacementPolicy.as_written
         )
 
         pass_instance.apply(_CONTEXT, module)
@@ -867,7 +861,7 @@ class TestNaiveQubitPlacementPass:
         module = ModuleOp([func.FuncOp("f", ((qubit_type,), ()), Region(body))])
         canonical = CanonicalSystemData(qubits=(QubitData(id="q0", index=0),))
         pass_instance = NaiveQubitPlacementPass(
-            qubit_view=QubitView.derive(canonical), policy=PlacementPolicy.as_written
+            views=ViewProvider(canonical), policy=PlacementPolicy.as_written
         )
 
         with pytest.raises(PassFailedException, match="function signatures"):
@@ -881,7 +875,7 @@ class TestNaiveQubitPlacementPass:
         module = ModuleOp([q0, h, m])
         canonical = CanonicalSystemData(qubits=(QubitData(id="q0", index=0),))
         pass_instance = NaiveQubitPlacementPass(
-            qubit_view=QubitView.derive(canonical), policy=PlacementPolicy.as_written
+            views=ViewProvider(canonical), policy=PlacementPolicy.as_written
         )
 
         with pytest.raises(PassFailedException, match="only supports single-use qubits"):
@@ -896,7 +890,7 @@ class TestNaiveQubitPlacementPass:
         canonical = CanonicalSystemData(qubits=(QubitData(id="q0", index=0),))
         with pytest.raises(ValueError, match="only used by the explicit policy"):
             NaiveQubitPlacementPass(
-                qubit_view=QubitView.derive(canonical),
+                views=ViewProvider(canonical),
                 policy=policy,
                 explicit_qubit_ids=("q0",),
             )
@@ -922,9 +916,8 @@ class TestNaiveQubitPlacementPass:
         module = ModuleOp([start_op, stop_op, step_op, loop])
 
         canonical = CanonicalSystemData(qubits=(QubitData(id="q0", index=0),))
-        view = QubitView.derive(canonical)
         pass_instance = NaiveQubitPlacementPass(
-            qubit_view=view,
+            views=ViewProvider(canonical),
             policy=PlacementPolicy.as_written,
         )
         pass_instance.apply(_CONTEXT, module)
@@ -955,9 +948,8 @@ class TestNaiveQubitPlacementPass:
         module.verify()
 
         canonical = CanonicalSystemData(qubits=(QubitData(id="q0", index=0),))
-        view = QubitView.derive(canonical)
         pass_instance = NaiveQubitPlacementPass(
-            qubit_view=view,
+            views=ViewProvider(canonical),
             policy=PlacementPolicy.as_written,
         )
         with pytest.raises(
@@ -975,9 +967,8 @@ class TestNaiveQubitPlacementPass:
         module = ModuleOp([q0, h, m0])
 
         canonical = CanonicalSystemData(qubits=(QubitData(id="q0", index=0),))
-        view = QubitView.derive(canonical)
         pass_instance = NaiveQubitPlacementPass(
-            qubit_view=view,
+            views=ViewProvider(canonical),
             policy=PlacementPolicy.as_written,
         )
         pass_instance.apply(_CONTEXT, module)
@@ -997,9 +988,8 @@ class TestNaiveQubitPlacementPass:
             qubits=(QubitData(id="q0", index=0), QubitData(id="q1", index=1)),
             couplings=(),
         )
-        view = QubitView.derive(canonical)
         pass_instance = NaiveQubitPlacementPass(
-            qubit_view=view,
+            views=ViewProvider(canonical),
             policy=PlacementPolicy.as_written,
         )
         with pytest.raises(
@@ -1027,9 +1017,8 @@ class TestNaiveQubitPlacementPass:
                 ),
             ),
         )
-        view = QubitView.derive(canonical)
         pass_instance = NaiveQubitPlacementPass(
-            qubit_view=view,
+            views=ViewProvider(canonical),
             policy=PlacementPolicy.as_written,
         )
         with pytest.raises(
@@ -1052,9 +1041,8 @@ class TestNaiveQubitPlacementPass:
             qubits=(QubitData(id="q0", index=0), QubitData(id="q1", index=1)),
             couplings=(),
         )
-        view = QubitView.derive(canonical)
         pass_instance = NaiveQubitPlacementPass(
-            qubit_view=view,
+            views=ViewProvider(canonical),
             policy=PlacementPolicy.as_written,
         )
         with pytest.raises(
@@ -1073,7 +1061,7 @@ class TestNaiveQubitPlacementPass:
             qubits=(QubitData(id="q0", index=0), QubitData(id="q1", index=1)),
         )
         pass_instance = NaiveQubitPlacementPass(
-            qubit_view=QubitView.derive(canonical),
+            views=ViewProvider(canonical),
             policy=PlacementPolicy.best_coupling,
         )
 
@@ -1099,9 +1087,8 @@ class TestNaiveQubitPlacementPass:
                 ),
             ),
         )
-        view = QubitView.derive(canonical)
         pass_instance = NaiveQubitPlacementPass(
-            qubit_view=view,
+            views=ViewProvider(canonical),
             policy=PlacementPolicy.as_written,
         )
         with pytest.raises(
@@ -1130,9 +1117,8 @@ class TestNaiveQubitPlacementPass:
                 ),
             ),
         )
-        view = QubitView.derive(canonical)
         pass_instance = NaiveQubitPlacementPass(
-            qubit_view=view, policy=PlacementPolicy.as_written
+            views=ViewProvider(canonical), policy=PlacementPolicy.as_written
         )
         pass_instance.apply(_CONTEXT, module)
 
@@ -1169,7 +1155,7 @@ class TestNaiveQubitPlacementPass:
             qubits=(QubitData(id="q0", index=0), QubitData(id="q1", index=1))
         )
         pass_instance = NaiveQubitPlacementPass(
-            qubit_view=QubitView.derive(canonical),
+            views=ViewProvider(canonical),
             policy=PlacementPolicy.as_written,
         )
         with pytest.raises(PassFailedException, match="consumed"):

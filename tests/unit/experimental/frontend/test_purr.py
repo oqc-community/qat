@@ -98,15 +98,12 @@ def canonical_model_from_echo(echo_model):
     return replace(canonical, qubits=tuple(qubits))
 
 
-def test_check_and_return_returns_the_source_if_ib():
+def test_check_and_return_returns_the_source_if_ib(builder, canonical_model_from_echo):
     """Tests that the ``check_and_return`` method succeeds for a
     QuantumInstructionBuilder."""
-    model = EchoModelLoader(qubit_count=2).load()
-    src = model.create_builder()
+    frontend = PurrFrontend(canonical_model_from_echo)
 
-    frontend = PurrFrontend()
-
-    assert frontend.check_and_return_source(src) is src
+    assert frontend.check_and_return_source(builder) is builder
 
 
 def test_canonical_systems_data_has_passive_reset_time(canonical_model_from_echo):
@@ -248,31 +245,31 @@ def test_passive_reset_time_ignores_non_passive_and_missing_duration_attribute(
 
 
 @pytest.mark.parametrize("src", [None, 123, "not-an-instruction-builder", object()])
-def test_check_and_return_returns_false_for_non_ib(src):
+def test_check_and_return_returns_false_for_non_ib(src, canonical_model_from_echo):
     """Tests that the ``check_and_return`` method returns ``False`` for a non-
     QuantumInstructionBuilder source."""
-    frontend = PurrFrontend()
+    frontend = PurrFrontend(canonical_model_from_echo)
 
     assert frontend.check_and_return_source(src) is False
 
 
 @pytest.mark.parametrize("src", [None, 123, "not-an-instruction-builder", object()])
-def test_emit_raises_type_error_for_non_ib(src):
+def test_emit_raises_type_error_for_non_ib(src, canonical_model_from_echo):
     """Tests that ``emit`` rejects sources that are not QuantumInstructionBuilder."""
-    frontend = PurrFrontend()
+    frontend = PurrFrontend(canonical_model_from_echo)
 
     with pytest.raises(TypeError, match="PuRR frontend does not support object of type"):
         frontend.emit(src)
 
 
-def test_emitted_ir_is_a_module(builder):
+def test_emitted_ir_is_a_module(builder, canonical_model_from_echo):
     """Tests the PuRR frontend emits a module."""
-    frontend = PurrFrontend()
+    frontend = PurrFrontend(canonical_model_from_echo)
     module = frontend.emit(builder)
     assert isinstance(module, ModuleOp)
 
 
-def test_pipeline_is_invoked(builder):
+def test_pipeline_is_invoked(builder, canonical_model_from_echo):
     """Tests the pipeline is invoked by building IR without a repeat, a compiler config with
     a custom number of shots, and testing the produced IR has that amount of shots in the
     for loop.
@@ -280,7 +277,7 @@ def test_pipeline_is_invoked(builder):
     Searches for the KernelOp, and looks for the For loop within.
     """
     requested_shots = 7
-    frontend = PurrFrontend()
+    frontend = PurrFrontend(canonical_model_from_echo)
 
     module = frontend.emit(builder, compiler_config=CompilerConfig(repeats=requested_shots))
 
@@ -292,9 +289,9 @@ def test_pipeline_is_invoked(builder):
     assert for_op.ub.owner.value.value.data == requested_shots
 
 
-def test_shots_default_to_one_when_repeat_not_added(builder):
+def test_shots_default_to_one_when_repeat_not_added(builder, canonical_model_from_echo):
     """Tests that shots default to one when a repeat is not added via compiler config."""
-    frontend = PurrFrontend(run_purr_pipeline=False)
+    frontend = PurrFrontend(canonical_model_from_echo, run_purr_pipeline=False)
 
     module = frontend.emit(builder)
 
@@ -360,49 +357,12 @@ def test_discrimination_applied_when_post_selection_disabled(
     assert not [op for op in module.walk() if isinstance(op, PostSelectOp)]
 
 
-def test_no_discrimination_without_model(builder):
-    """Without a canonical model there is no calibration, so nothing is discriminated."""
-    frontend = PurrFrontend()
-
-    module = frontend.emit(builder, compiler_config=CompilerConfig(post_selection=False))
-
-    assert not [op for op in module.walk() if isinstance(op, DiscriminateOp)]
-
-
-def test_post_selection_disabled_without_model(builder):
-    """Tests that post-selection can be disabled without providing a canonical model."""
-    frontend = PurrFrontend()
-
-    module = frontend.emit(builder, compiler_config=CompilerConfig(post_selection=False))
-
-    assert isinstance(module, ModuleOp)
-    # Check that PostSelectOp does not exist when post-selection is disabled
-    post_select_ops = [op for op in module.walk() if isinstance(op, PostSelectOp)]
-    assert len(post_select_ops) == 0, (
-        "Expected no PostSelectOp when post-selection is disabled"
-    )
-
-
-def test_post_selection_enabled_without_model_raises_error(builder):
-    """Tests that enabling post-selection without providing a canonical model raises
-    ValueError."""
-    frontend = PurrFrontend()
-
-    with pytest.raises(
-        ValueError,
-        match=(
-            "Canonical system data description must be provided if post-selection is "
-            "enabled"
-        ),
-    ):
-        frontend.emit(builder, compiler_config=CompilerConfig(post_selection=True))
-
-
-def test_default_compiler_config_has_post_selection_disabled(builder):
+def test_default_compiler_config_has_post_selection_disabled(
+    builder, canonical_model_from_echo
+):
     """Tests that post-selection is disabled by default in compiler config."""
-    frontend = PurrFrontend()
+    frontend = PurrFrontend(canonical_model_from_echo)
 
-    # Should emit successfully without a model since post_selection defaults to False
     module = frontend.emit(builder)
 
     assert isinstance(module, ModuleOp)
@@ -565,17 +525,6 @@ def test_empty_calibration_id_skips_check_with_warning(
 
     assert isinstance(module, ModuleOp)
     assert len(_skip_warnings(caplog)) == 1
-
-
-def test_calibration_id_not_checked_without_system_data(builder, caplog):
-    """Without system data there is nothing to compare, so no check and no warning."""
-    builder.model.calibration_id = "cal-001"
-
-    with caplog.at_level("WARNING"):
-        module = PurrFrontend().emit(builder)
-
-    assert isinstance(module, ModuleOp)
-    assert not _skip_warnings(caplog)
 
 
 def test_calibration_id_check_can_be_disabled(builder, canonical_model_from_echo, mocker):

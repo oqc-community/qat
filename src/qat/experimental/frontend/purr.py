@@ -18,6 +18,7 @@ from qat.experimental.frontend.importer.pulse.post_processing import PostProcess
 from qat.experimental.frontend.importer.pulse.purr import PurrImporter
 from qat.experimental.system_data.canonical.schema import CanonicalSystemData
 from qat.experimental.system_data.pulse.post_processing import PostProcessingView
+from qat.experimental.system_data.view_provider import ViewProvider
 from qat.experimental.utils.logging import get_logger
 from qat.frontend.base import BaseFrontend
 from qat.middleend.passes.purr.analysis import ActivePulseChannelAnalysis
@@ -41,15 +42,12 @@ _PICOSECONDS_AS_SECONDS = 1e-12
 
 
 def _check_calibration_ids(
-    hardware_model: QuantumHardwareModel, system_data: CanonicalSystemData | None
+    hardware_model: QuantumHardwareModel, system_data: CanonicalSystemData
 ) -> None:
     """Check the builder's hardware model and the system data share a calibration ID.
 
     Skips the check with a warning if either ID is empty, as Genesis files store none.
     """
-
-    if system_data is None:
-        return
 
     if not hardware_model.calibration_id or not system_data.calibration_id:
         log.warning(
@@ -68,7 +66,7 @@ def _check_calibration_ids(
 
 
 def _extract_passive_reset_time(
-    model: CanonicalSystemData | None,
+    model: CanonicalSystemData,
     fallback_reset_time: float,
 ) -> float:
     """Resolve the passive reset duration for target data.
@@ -77,9 +75,6 @@ def _extract_passive_reset_time(
     defines a passive reset duration, convert it back to seconds and return it. Otherwise,
     fall back to the builder model's default repetition period.
     """
-
-    if model is None:
-        return fallback_reset_time
 
     for reset_method in model.reset_methods:
         if reset_method.type != "passive":
@@ -140,21 +135,21 @@ class PurrFrontend(BaseFrontend):
 
     def __init__(
         self,
-        model: CanonicalSystemData | None = None,
+        model: CanonicalSystemData | ViewProvider,
         run_purr_pipeline: bool = True,
         check_calibration_id: bool = True,
-    ):
+    ) -> None:
         """
-        :param model: The model as a :class:`CanonicalSystemData` representation. Optional,
-            but required if post-selection is enabled. The frontend derives a
-            post-selection view from this model and applies it to the mapped results.
+        :param model: Canonical system data or a shared provider for its views.
         :param run_purr_pipeline: Can be used to specify if the pipeline should run before
             importing.
         :param check_calibration_id: Can be used to specify if the calibration ID of the
             builder's hardware model should be checked against that of the system data
             when emitting. Defaults to True.
         """
-        self.model = model
+        views = ViewProvider.of(model)
+        self.model = views.system_data
+        self._post_processing = views.get(PostProcessingView)
         self._run_pipeline = run_purr_pipeline
         self._check_calibration_id = check_calibration_id
 
@@ -183,8 +178,6 @@ class PurrFrontend(BaseFrontend):
             was built with ``check_calibration_id=False``. Note that ``FileModelLoader``
             sets the legacy ID to the file's md5 hash, while ``materialise()`` keeps the ID
             stored in the file, so models loaded from the same file this way do not match.
-        :raises ValueError: If post-selection is enabled but no canonical model was
-            provided at frontend construction.
         """
 
         if not isinstance(src, QuantumInstructionBuilder):
@@ -199,8 +192,7 @@ class PurrFrontend(BaseFrontend):
             res_mgr, met_mgr, compiler_config
         )
 
-        # Use the builder's legacy hardware model for sanitisation. The canonical model,
-        # when provided, supplies passive reset metadata for target data and post-selection.
+        # Sanitisation uses the builder's legacy model and the canonical reset metadata.
         hardware_model = src.model
         passive_reset_time = _extract_passive_reset_time(
             self.model, hardware_model.default_repetition_period
@@ -216,19 +208,10 @@ class PurrFrontend(BaseFrontend):
                 **kwargs,
             )
 
-        if compiler_config.post_selection and self.model is None:
-            raise ValueError(
-                "Canonical system data description must be provided if post-selection "
-                "is enabled."
-            )
-
-        post_processing_factory = None
-        if self.model is not None:
-            post_processing_factory = PostProcessingFactory(
-                PostProcessingView.derive(self.model),
-                post_selection_enabled=compiler_config.post_selection,
-            )
-
+        post_processing_factory = PostProcessingFactory(
+            self._post_processing,
+            post_selection_enabled=compiler_config.post_selection,
+        )
         return PurrImporter(post_processing_factory).build(src)
 
     def check_and_return_source(self, src: Any) -> QuantumInstructionBuilder | bool:

@@ -40,6 +40,7 @@ from qat.experimental.system_data.hardware.qblox import (
     DEFAULT_QBLOX_TARGET,
     QbloxTargetDescription,
 )
+from qat.experimental.system_data.view_provider import ViewProvider
 from qat.pipelines.pipeline import CompilePipeline
 from qat.pipelines.updateable import PipelineConfig, UpdateablePipeline
 
@@ -69,11 +70,12 @@ class ExperimentalQbloxCompilePipeline(UpdateablePipeline):
         engine: None = None,
     ) -> CompilePipeline:
         target_data = DEFAULT_QBLOX_TARGET if target_data is None else target_data
+        views = ViewProvider(model)
         return CompilePipeline(
             name=config.name,
             model=model,
             target_data=target_data,
-            frontend=PurrFrontend(model=model),
-            middleend=PulseLevelMiddleend(model=model),
-            backend=ExperimentalQbloxBackend(model=model, target_data=target_data),
+            frontend=PurrFrontend(model=views),
+            middleend=PulseLevelMiddleend(model=views),
+            backend=ExperimentalQbloxBackend(model=views, target_data=target_data),
         )

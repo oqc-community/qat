@@ -21,22 +21,23 @@ from qat.core.metrics_base import MetricsManager
 from qat.core.result_base import ResultManager
 from qat.experimental.dialect.pulse.transforms.pipeline import PulsePipelineManager
 from qat.experimental.system_data.canonical.schema import CanonicalSystemData
+from qat.experimental.system_data.view_provider import ViewProvider
 from qat.middleend.base import BaseMiddleend
 
 
 class PulseLevelMiddleend(BaseMiddleend):
     """Runs the default pulse-level pass pipeline ahead of Q1 lowering.
 
-    :param model: The canonical system data used to derive pulse-level constraints (timing
-        granularity, per-port sample times, native waveform shapes).
+    :param model: Canonical system data or a shared provider for its views.
     """
 
     # TODO(COMPILER-1443): Replace with new pipeline infrastructure.
 
-    def __init__(self, model: CanonicalSystemData):
-        super().__init__(model=model)
+    def __init__(self, model: CanonicalSystemData | ViewProvider) -> None:
+        views = ViewProvider.of(model)
+        super().__init__(model=views.system_data)
         self._pulse_pipeline = PulsePipelineManager.from_canonical_data(
-            model
+            views
         ).build_default_pipeline()
 
     def emit(

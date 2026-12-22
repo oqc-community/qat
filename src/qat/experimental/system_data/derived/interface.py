@@ -25,6 +25,12 @@ class DerivedViewInterface(ABC, Generic[_TParent]):
         class ScipyTopologyView(DerivedViewInterface[TopologyView]): ...
 
     and must implement :meth:`derive`.
+
+    To support :meth:`~qat.experimental.system_data.view_provider.ViewProvider.get`,
+    a view with a non-canonical parent must also define a class method
+    ``derive_from_provider(views, **params)``. It should fetch its parent with
+    ``views.get(...)`` and pass that parent to :meth:`derive`. If the hook is absent,
+    the provider calls :meth:`derive` with canonical data.
     """
 
     @classmethod

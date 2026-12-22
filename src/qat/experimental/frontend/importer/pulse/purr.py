@@ -249,7 +249,8 @@ class PurrImporter:
               after the results map in the main function, filtering shots whose
               discriminated states are disallowed.
 
-            Pass ``PostProcessingFactory(PostProcessingView.derive(system_data),
+            Given canonical ``system_data``, create ``views = ViewProvider(system_data)``.
+            Pass ``PostProcessingFactory(views.get(PostProcessingView),
             post_selection_enabled=config.post_selection)`` at the call site.
         """
         self._waveform_index = 0
