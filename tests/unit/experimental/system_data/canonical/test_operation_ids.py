@@ -76,7 +76,7 @@ def test_every_single_qubit_default_lists_no_qubit():
         qubit_id="q0", coupled_qubit_ids=("q1",), control_qubit_ids=("q1",)
     )
     listing = {op.id for op in operations if split_operation_id(op.id, _QUBITS).qubit_ids}
-    assert listing == {"cnot_q1", "ecr_q1", "zx_q1", "zx_pi_4_tones_q1"}
+    assert listing == {"cnot_q1", "cz_q1", "ecr_q1", "zx_q1", "zx_pi_4_tones_q1"}
 
 
 @pytest.mark.parametrize(

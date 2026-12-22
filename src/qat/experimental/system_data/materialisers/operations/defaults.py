@@ -5,7 +5,9 @@
 This module provides functions that construct canonical
 :class:`~qat.experimental.system_data.canonical.schema.OperationData` instances for
 the standard single-qubit gate set (``x_pi_2``, ``x_pi``, ``z``, ``x``, ``u3``, ``measure``)
-and multi-qubit gates (``cnot`` via ``ecr``).
+and multi-qubit gates (``cnot`` via ``ecr`` and ``cz`` via ``cnot``).
+
+Both qubits in a coupling expose ``cz_<partner>``, which calls CNOT on its control qubit.
 
 Gate and X(π) primitive ids are lower case, apart from a qubit suffix. They were renamed
 in 2026, a breaking change: ``X``, ``Y``, ``Z``, ``H``, ``U``, ``SX``, ``SXdg``, ``S``,
@@ -54,7 +56,7 @@ The following mode IDs are assumed to exist on the target qubit:
 
 When constructing topology-aware two-qubit operations, the following coupling mode IDs
 are also expected. They are at the target's frequency, so the target owns both, while
-the control owns the two-qubit operations that use them:
+the control owns the ZX, ECR and CNOT operations that use them:
 
 - ``<control>.cross_resonance`` — the control's cross-resonance drive, at the target's
     frequency.
@@ -895,6 +897,34 @@ def make_cnot_operation(target_qubit_id: str) -> OperationData:
     )
 
 
+def _make_cz_operation(
+    partner_qubit_id: str,
+    hadamard: OperationReferenceStepData,
+    cnot: OperationReferenceStepData,
+) -> OperationData:
+    """Wrap CNOT with a Hadamard on its target before and after."""
+    return _simple_operation(
+        f"cz_{partner_qubit_id}", "gate", "public", hadamard, cnot, hadamard
+    )
+
+
+def make_cz_operation(target_qubit_id: str) -> OperationData:
+    """Return a CZ gate owned by the control qubit.
+
+    Apply Hadamard to the target, then CNOT, then Hadamard to the same target. The CNOT is
+    resolved on the control qubit that owns this operation. This defines the gate sequence,
+    not a pulse schedule.
+
+    :param target_qubit_id: Identifier of the CNOT target qubit.
+    :returns: Public CZ gate with one unconditional variant.
+    """
+    return _make_cz_operation(
+        target_qubit_id,
+        OperationReferenceStepData(operation_id="h", qubit_id=target_qubit_id),
+        OperationReferenceStepData(operation_id=f"cnot_{target_qubit_id}"),
+    )
+
+
 # ── Not yet implemented (builder raises NotImplementedError) ──────────────────
 
 
@@ -946,35 +976,6 @@ def make_cy_operation(target_qubit_id: str) -> OperationData:
                         error_type="NotImplementedError",
                         message=(
                             "CY (controlled-Y) gate not yet implemented in "
-                            "QuantumInstructionBuilder."
-                        ),
-                    ),
-                ),
-            ),
-        ),
-    )
-
-
-def make_cz_operation(target_qubit_id: str) -> OperationData:
-    """Return a CZ (controlled-Z) gate placeholder.
-
-    Not yet implemented in :class:`~qat.ir.instruction_builder.QuantumInstructionBuilder`.
-    The builder raises ``NotImplementedError`` for ``cZ`` operations.
-
-    :param target_qubit_id: Identifier of the target qubit.
-    """
-    return OperationData(
-        id=f"cz_{target_qubit_id}",
-        kind="gate",
-        interface="public",
-        parameters=(),
-        variants=(
-            OperationVariantData(
-                operation_steps=(
-                    ErrorOperationStepData(
-                        error_type="NotImplementedError",
-                        message=(
-                            "CZ (controlled-Z) gate not yet implemented in "
                             "QuantumInstructionBuilder."
                         ),
                     ),
@@ -1326,8 +1327,8 @@ class DefaultOperationBuilder(AbstractOperationBuilder):
     def make_two_qubit_operations(self) -> tuple[OperationData, ...]:
         """Return topology-derived two-qubit operations for this qubit.
 
-        Includes ZX, ECR and CNOT for each of ``coupled_qubit_ids``, and the ZX tones on
-        this qubit's modes for each of ``control_qubit_ids``.
+        Includes ZX, ECR and CNOT for each coupled target, ZX tones for each control, and
+        one CZ for each partner.
         """
         operations: list[OperationData] = []
         for target_id in self.coupled_qubit_ids:
@@ -1336,6 +1337,8 @@ class DefaultOperationBuilder(AbstractOperationBuilder):
             operations.append(self.make_cnot_operation(target_id))
         for ctrl_id in self.control_qubit_ids:
             operations.append(self.make_zx_pi_4_tones_operation(ctrl_id))
+        for partner_id in dict.fromkeys((*self.coupled_qubit_ids, *self.control_qubit_ids)):
+            operations.append(self.make_cz_operation(partner_id))
         return tuple(operations)
 
     def make_zx_pi_4_tones_operation(self, control_qubit_id: str) -> OperationData:
@@ -1363,6 +1366,25 @@ class DefaultOperationBuilder(AbstractOperationBuilder):
     def make_cnot_operation(self, target_qubit_id: str) -> OperationData:
         """Return the CNOT gate targeting ``target_qubit_id``."""
         return make_cnot_operation(target_qubit_id=target_qubit_id)
+
+    def make_cz_operation(self, partner_qubit_id: str) -> OperationData:
+        """Return the CZ gate between this qubit and its partner.
+
+        Use this qubit's CNOT when it drives the partner, even if the reverse coupling also
+        exists. Otherwise use the partner's CNOT, applying both Hadamards to this qubit.
+
+        :param partner_qubit_id: Identifier of a coupled target or control qubit.
+        :returns: Public CZ gate owned by this qubit.
+        """
+        if partner_qubit_id in self.coupled_qubit_ids:
+            return make_cz_operation(target_qubit_id=partner_qubit_id)
+        return _make_cz_operation(
+            partner_qubit_id,
+            OperationReferenceStepData(operation_id="h"),
+            OperationReferenceStepData(
+                operation_id=f"cnot_{self.qubit_id}", qubit_id=partner_qubit_id
+            ),
+        )
 
 
 # ── Convenience aggregates ────────────────────────────────────────────────────
@@ -1397,9 +1419,10 @@ def make_default_operations(
 
     :param qubit_id: Identifier of the qubit that will own these operations.
     :param coupled_qubit_ids: Identifiers of qubits this qubit drives as the control
-        qubit (e.g. ``("q1", "q2")``). Generates ZX, ECR, and CNOT for each.
+        qubit (e.g. ``("q1", "q2")``). Generates ZX, ECR, CNOT and CZ for each.
     :param control_qubit_ids: Identifiers of qubits that drive this qubit (i.e. this
-        qubit is the target). Generates the ZX tones for each.
+        qubit is the target). Generates ZX tones and a CZ for each, without duplicating
+        CZ for partners that this qubit also drives.
     :param has_x_pi: Whether the qubit plays X(π) as one calibrated ``x_pi`` pulse.
         Controls inclusion of ``x_pi``, and whether ``x`` and ``ecr_<t>`` play it or two
         ``x_pi_2``.

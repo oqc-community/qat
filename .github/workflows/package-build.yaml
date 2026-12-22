@@ -113,6 +113,8 @@ jobs:
             --ignore-vuln CVE-2026-111182
             --ignore-vuln CVE-2026-111189
             --ignore-vuln CVE-2026-120506
+            # TODO(COMPILER-1964): Remove this Pillow exception once a fixed release is on PyPI.
+            --ignore-vuln CVE-2026-137940
           )
           poetry run pip-audit "${ignore_args[@]}"
 

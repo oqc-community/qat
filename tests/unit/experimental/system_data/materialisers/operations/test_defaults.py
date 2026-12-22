@@ -117,7 +117,7 @@ _NEG_PI_OVER_2 = OperationUnaryExprData(op="neg", operand=_PI_OVER_2)
 
 
 def _coupling_ids(target: str) -> frozenset[str]:
-    return frozenset({f"zx_{target}", f"ecr_{target}", f"cnot_{target}"})
+    return frozenset({f"zx_{target}", f"ecr_{target}", f"cnot_{target}", f"cz_{target}"})
 
 
 def _target_ids(control: str) -> frozenset[str]:
@@ -270,7 +270,6 @@ def test_clifford_t_gate_theta_sign(make_fn, expected_sign):
     [
         (lambda: make_swap_operation("q1"), "swap_q1"),
         (lambda: make_cy_operation("q1"), "cy_q1"),
-        (lambda: make_cz_operation("q1"), "cz_q1"),
         (lambda: make_ccnot_operation("q1", "q2"), "ccnot_q1_q2"),
         (lambda: make_cswap_operation("q1", "q2"), "cswap_q1_q2"),
     ],
@@ -862,6 +861,20 @@ class TestCnotOperation:
 # ── DefaultOperationBuilder class ────────────────────────────────────────────
 
 
+def test_make_cz_operation_references_h_and_cnot():
+    op = make_cz_operation("q1")
+
+    assert (op.id, op.kind, op.interface, op.parameters) == ("cz_q1", "gate", "public", ())
+    assert len(op.variants) == 1
+    (variant,) = op.variants
+    assert variant.when is None
+    assert variant.operation_steps == (
+        OperationReferenceStepData(operation_id="h", qubit_id="q1"),
+        OperationReferenceStepData(operation_id="cnot_q1"),
+        OperationReferenceStepData(operation_id="h", qubit_id="q1"),
+    )
+
+
 class TestDefaultOperationBuilder:
     @pytest.fixture(scope="class")
     def builder(self):
@@ -1060,8 +1073,7 @@ class TestDefaultOperations:
         assert {op.id for op in ops} == _SINGLE_QUBIT_ALL_IDS
 
     def test_with_coupling_adds_expected_ids(self, ops_coupled):
-        """Verify that coupled_qubit_ids appends ZX, ECR, and CNOT operations for the target
-        qubit."""
+        """A coupled qubit gets ZX, ECR, CNOT and CZ operations."""
         assert {op.id for op in ops_coupled} == _SINGLE_QUBIT_ALL_IDS | _coupling_ids("q1")
 
     def test_coupling_public_private_split(self, ops_coupled):
@@ -1083,9 +1095,46 @@ class TestDefaultOperations:
             OperationModeReferenceData(mode_id="q0.cross_resonance_cancellation"),
         ]
 
-    def test_as_target_adds_zx_tones(self, ops_as_target):
-        """Verify that control_qubit_ids appends the ZX tones for each control."""
-        assert {op.id for op in ops_as_target} == _SINGLE_QUBIT_ALL_IDS | _target_ids("q0")
+    def test_as_target_adds_zx_tones_and_cz(self, ops_as_target):
+        """Each control qubit adds ZX tones and a CZ on the target."""
+        assert {op.id for op in ops_as_target} == (
+            _SINGLE_QUBIT_ALL_IDS | _target_ids("q0") | {"cz_q0"}
+        )
+
+    def test_target_cz_uses_the_control_qubits_cnot(self, ops_as_target):
+        cz = next(op for op in ops_as_target if op.id == "cz_q0")
+
+        assert (cz.kind, cz.interface) == ("gate", "public")
+        (variant,) = cz.variants
+        assert variant.operation_steps == (
+            OperationReferenceStepData(operation_id="h"),
+            OperationReferenceStepData(operation_id="cnot_q1", qubit_id="q0"),
+            OperationReferenceStepData(operation_id="h"),
+        )
+
+    @pytest.mark.parametrize("is_control", [False, True])
+    def test_builder_can_override_cz_from_either_qubit(self, is_control):
+        replacement = OperationData(id="cz_q1", kind="native", interface="public")
+
+        class CustomBuilder(DefaultOperationBuilder):
+            def make_cz_operation(self, partner_qubit_id: str) -> OperationData:
+                assert partner_qubit_id == "q1"
+                return replacement
+
+        builder = CustomBuilder(
+            qubit_id="q0",
+            coupled_qubit_ids=("q1",) if is_control else (),
+            control_qubit_ids=() if is_control else ("q1",),
+        )
+
+        assert next(op for op in builder.build() if op.id == "cz_q1") is replacement
+
+    def test_bidirectional_coupling_keeps_only_the_local_cnot_cz(self):
+        ops = make_default_operations(
+            qubit_id="q0", coupled_qubit_ids=("q1",), control_qubit_ids=("q1",)
+        )
+
+        assert [op for op in ops if op.id == "cz_q1"] == [make_cz_operation("q1")]
 
     def test_zx_tones_are_private(self, ops_as_target):
         """Verify that the target's ZX tones have a private interface."""
@@ -1104,6 +1153,7 @@ class TestDefaultOperations:
             | _coupling_ids("q1")
             | _coupling_ids("q2")
             | _target_ids("q3")
+            | {"cz_q3"}
         )
         assert {op.id for op in ops} == expected
 
