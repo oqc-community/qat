@@ -6,7 +6,7 @@
   <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>qat.experimental.system_data.circuit.topology module &mdash; qat-compiler 3.0.0.post486.dev20261218102637 documentation</title>
+  <title>qat.experimental.system_data.circuit.topology module &mdash; qat-compiler 3.0.0.post487.dev20261222024301 documentation</title>
       <link rel="stylesheet" type="text/css" href="_static/pygments.css?v=bb4b49ea" />
       <link rel="stylesheet" type="text/css" href="_static/css/theme.css?v=9edc463e" />
       <link rel="stylesheet" type="text/css" href="_static/graphviz.css?v=4ae1632d" />
@@ -319,6 +319,7 @@
 <li class="toctree-l6"><a class="reference internal" href="qat.experimental.system_data.pulse.post_processing.html">qat.experimental.system_data.pulse.post_processing module</a></li>
 </ul>
 </li>
+<li class="toctree-l5"><a class="reference internal" href="qat.experimental.system_data.view_provider.html">qat.experimental.system_data.view_provider module</a></li>
 </ul>
 </li>
 <li class="toctree-l4"><a class="reference internal" href="qat.experimental.tools.html">qat.experimental.tools package</a><ul>
@@ -767,6 +768,26 @@ available.</p></li>
 </dl>
 </dd></dl>
 
+<dl class="py method">
+<dt class="sig sig-object py" id="qat.experimental.system_data.circuit.topology.ScipyTopologyView.derive_from_provider">
+<em class="property"><span class="k"><span class="pre">classmethod</span></span><span class="w"> </span></em><span class="sig-name descname"><span class="pre">derive_from_provider</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">views</span></span></em>, <em class="sig-param"><span class="o"><span class="pre">**</span></span><span class="n"><span class="pre">params</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#qat.experimental.system_data.circuit.topology.ScipyTopologyView.derive_from_provider" title="Link to this definition"></a></dt>
+<dd><p>Convert the provider’s cached topology to SciPy matrices.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><span class="target" id="qat.experimental.system_data.circuit.topology.ScipyTopologyView.derive_from_provider.params.views"></span><strong>views</strong><a class="paramlink headerlink reference internal" href="#qat.experimental.system_data.circuit.topology.ScipyTopologyView.derive_from_provider.params.views">¶</a> (<span class="sphinx_autodoc_typehints-type"><a class="reference internal" href="qat.experimental.system_data.view_provider.html#qat.experimental.system_data.view_provider.ViewProvider" title="qat.experimental.system_data.view_provider.ViewProvider"><code class="xref py py-class docutils literal notranslate"><span class="pre">ViewProvider</span></code></a></span>) – Provider for the parent topology.</p></li>
+<li><p><span class="target" id="qat.experimental.system_data.circuit.topology.ScipyTopologyView.derive_from_provider.params.params"></span><strong>params</strong><a class="paramlink headerlink reference internal" href="#qat.experimental.system_data.circuit.topology.ScipyTopologyView.derive_from_provider.params.params">¶</a> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">Hashable</span></code></span>) – Arguments for deriving the parent topology.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Return type<span class="colon">:</span></dt>
+<dd class="field-even"><p><span class="sphinx_autodoc_typehints-type"><a class="reference internal" href="#qat.experimental.system_data.circuit.topology.ScipyTopologyView" title="qat.experimental.system_data.circuit.topology.ScipyTopologyView"><code class="xref py py-class docutils literal notranslate"><span class="pre">ScipyTopologyView</span></code></a></span></p>
+</dd>
+<dt class="field-odd">Returns<span class="colon">:</span></dt>
+<dd class="field-odd"><p>The SciPy topology.</p>
+</dd>
+</dl>
+</dd></dl>
+
 <dl class="py attribute">
 <dt class="sig sig-object py" id="qat.experimental.system_data.circuit.topology.ScipyTopologyView.gate_fidelity_matrices">
 <span class="sig-name descname"><span class="pre">gate_fidelity_matrices</span></span><em class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><code class="xref py py-class docutils literal notranslate"><span class="pre">Mapping</span></code><span class="pre">[</span><code class="xref py py-class docutils literal notranslate"><span class="pre">str</span></code><span class="pre">,</span> <code class="xref py py-class docutils literal notranslate"><span class="pre">csr_matrix</span></code><span class="pre">]</span></em><a class="headerlink" href="#qat.experimental.system_data.circuit.topology.ScipyTopologyView.gate_fidelity_matrices" title="Link to this definition"></a></dt>
@@ -901,6 +922,26 @@ associated metadata.</p>
 </dd>
 <dt class="field-even">Raises<span class="colon">:</span></dt>
 <dd class="field-even"><p><strong>ValueError</strong> – If the view contains no qubits or no interactions.</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="qat.experimental.system_data.circuit.topology.TopologyView.derive_from_provider">
+<em class="property"><span class="k"><span class="pre">classmethod</span></span><span class="w"> </span></em><span class="sig-name descname"><span class="pre">derive_from_provider</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">views</span></span></em>, <em class="sig-param"><span class="o"><span class="pre">**</span></span><span class="n"><span class="pre">params</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#qat.experimental.system_data.circuit.topology.TopologyView.derive_from_provider" title="Link to this definition"></a></dt>
+<dd><p>Build topology from the provider’s cached qubit view.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><span class="target" id="qat.experimental.system_data.circuit.topology.TopologyView.derive_from_provider.params.views"></span><strong>views</strong><a class="paramlink headerlink reference internal" href="#qat.experimental.system_data.circuit.topology.TopologyView.derive_from_provider.params.views">¶</a> (<span class="sphinx_autodoc_typehints-type"><a class="reference internal" href="qat.experimental.system_data.view_provider.html#qat.experimental.system_data.view_provider.ViewProvider" title="qat.experimental.system_data.view_provider.ViewProvider"><code class="xref py py-class docutils literal notranslate"><span class="pre">ViewProvider</span></code></a></span>) – Provider for the parent qubit view.</p></li>
+<li><p><span class="target" id="qat.experimental.system_data.circuit.topology.TopologyView.derive_from_provider.params.params"></span><strong>params</strong><a class="paramlink headerlink reference internal" href="#qat.experimental.system_data.circuit.topology.TopologyView.derive_from_provider.params.params">¶</a> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">Hashable</span></code></span>) – Arguments for deriving the parent qubit view.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Return type<span class="colon">:</span></dt>
+<dd class="field-even"><p><span class="sphinx_autodoc_typehints-type"><a class="reference internal" href="#qat.experimental.system_data.circuit.topology.TopologyView" title="qat.experimental.system_data.circuit.topology.TopologyView"><code class="xref py py-class docutils literal notranslate"><span class="pre">TopologyView</span></code></a></span></p>
+</dd>
+<dt class="field-odd">Returns<span class="colon">:</span></dt>
+<dd class="field-odd"><p>The derived topology.</p>
 </dd>
 </dl>
 </dd></dl>

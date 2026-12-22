@@ -6,7 +6,7 @@
   <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>qat.experimental.frontend.importer.pulse.purr module &mdash; qat-compiler 3.0.0.post486.dev20261218102637 documentation</title>
+  <title>qat.experimental.frontend.importer.pulse.purr module &mdash; qat-compiler 3.0.0.post487.dev20261222024301 documentation</title>
       <link rel="stylesheet" type="text/css" href="_static/pygments.css?v=bb4b49ea" />
       <link rel="stylesheet" type="text/css" href="_static/css/theme.css?v=9edc463e" />
       <link rel="stylesheet" type="text/css" href="_static/graphviz.css?v=4ae1632d" />
@@ -319,6 +319,7 @@
 <li class="toctree-l6"><a class="reference internal" href="qat.experimental.system_data.pulse.post_processing.html">qat.experimental.system_data.pulse.post_processing module</a></li>
 </ul>
 </li>
+<li class="toctree-l5"><a class="reference internal" href="qat.experimental.system_data.view_provider.html">qat.experimental.system_data.view_provider module</a></li>
 </ul>
 </li>
 <li class="toctree-l4"><a class="reference internal" href="qat.experimental.tools.html">qat.experimental.tools package</a><ul>
@@ -769,7 +770,8 @@ calibrated policy of the channel associated with the acquisition;</p></li>
 after the results map in the main function, filtering shots whose
 discriminated states are disallowed.</p></li>
 </ul>
-<p>Pass <code class="docutils literal notranslate"><span class="pre">PostProcessingFactory(PostProcessingView.derive(system_data),</span>
+<p>Given canonical <code class="docutils literal notranslate"><span class="pre">system_data</span></code>, create <code class="docutils literal notranslate"><span class="pre">views</span> <span class="pre">=</span> <span class="pre">ViewProvider(system_data)</span></code>.
+Pass <code class="docutils literal notranslate"><span class="pre">PostProcessingFactory(views.get(PostProcessingView),</span>
 <span class="pre">post_selection_enabled=config.post_selection)</span></code> at the call site.</p>
 </p>
 </dd>
