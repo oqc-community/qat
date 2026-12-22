@@ -6,7 +6,7 @@
   <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>qat.experimental.system_data.materialisers.operations.defaults module &mdash; qat-compiler 3.0.0.post487.dev20261222024301 documentation</title>
+  <title>qat.experimental.system_data.materialisers.operations.defaults module &mdash; qat-compiler 3.0.0.post488.dev20261222105241 documentation</title>
       <link rel="stylesheet" type="text/css" href="_static/pygments.css?v=bb4b49ea" />
       <link rel="stylesheet" type="text/css" href="_static/css/theme.css?v=9edc463e" />
       <link rel="stylesheet" type="text/css" href="_static/graphviz.css?v=4ae1632d" />
@@ -731,7 +731,8 @@
 <p>This module provides functions that construct canonical
 <a class="reference internal" href="qat.experimental.system_data.canonical.schema.html#qat.experimental.system_data.canonical.schema.OperationData" title="qat.experimental.system_data.canonical.schema.OperationData"><code class="xref py py-class docutils literal notranslate"><span class="pre">OperationData</span></code></a> instances for
 the standard single-qubit gate set (<code class="docutils literal notranslate"><span class="pre">x_pi_2</span></code>, <code class="docutils literal notranslate"><span class="pre">x_pi</span></code>, <code class="docutils literal notranslate"><span class="pre">z</span></code>, <code class="docutils literal notranslate"><span class="pre">x</span></code>, <code class="docutils literal notranslate"><span class="pre">u3</span></code>, <code class="docutils literal notranslate"><span class="pre">measure</span></code>)
-and multi-qubit gates (<code class="docutils literal notranslate"><span class="pre">cnot</span></code> via <code class="docutils literal notranslate"><span class="pre">ecr</span></code>).</p>
+and multi-qubit gates (<code class="docutils literal notranslate"><span class="pre">cnot</span></code> via <code class="docutils literal notranslate"><span class="pre">ecr</span></code> and <code class="docutils literal notranslate"><span class="pre">cz</span></code> via <code class="docutils literal notranslate"><span class="pre">cnot</span></code>).</p>
+<p>Both qubits in a coupling expose <code class="docutils literal notranslate"><span class="pre">cz_&lt;partner&gt;</span></code>, which calls CNOT on its control qubit.</p>
 <p>Gate and X(π) primitive ids are lower case, apart from a qubit suffix. They were renamed
 in 2026, a breaking change: <code class="docutils literal notranslate"><span class="pre">X</span></code>, <code class="docutils literal notranslate"><span class="pre">Y</span></code>, <code class="docutils literal notranslate"><span class="pre">Z</span></code>, <code class="docutils literal notranslate"><span class="pre">H</span></code>, <code class="docutils literal notranslate"><span class="pre">U</span></code>, <code class="docutils literal notranslate"><span class="pre">SX</span></code>, <code class="docutils literal notranslate"><span class="pre">SXdg</span></code>, <code class="docutils literal notranslate"><span class="pre">S</span></code>,
 <code class="docutils literal notranslate"><span class="pre">Sdg</span></code>, <code class="docutils literal notranslate"><span class="pre">T</span></code>, <code class="docutils literal notranslate"><span class="pre">Tdg</span></code>, <code class="docutils literal notranslate"><span class="pre">X_pi</span></code> and <code class="docutils literal notranslate"><span class="pre">X_pi_2</span></code> became <code class="docutils literal notranslate"><span class="pre">x</span></code>, <code class="docutils literal notranslate"><span class="pre">y</span></code>, <code class="docutils literal notranslate"><span class="pre">z</span></code>, <code class="docutils literal notranslate"><span class="pre">h</span></code>, <code class="docutils literal notranslate"><span class="pre">u3</span></code>,
@@ -774,7 +775,7 @@ are native, with <code class="docutils literal notranslate"><span class="pre">x<
 </ul>
 <p>When constructing topology-aware two-qubit operations, the following coupling mode IDs
 are also expected. They are at the target’s frequency, so the target owns both, while
-the control owns the two-qubit operations that use them:</p>
+the control owns the ZX, ECR and CNOT operations that use them:</p>
 <ul class="simple">
 <li><dl class="simple">
 <dt><code class="docutils literal notranslate"><span class="pre">&lt;control&gt;.cross_resonance</span></code> — the control’s cross-resonance drive, at the target’s</dt><dd><p>frequency.</p>
@@ -840,6 +841,25 @@ consistent qubit context.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Return type<span class="colon">:</span></dt>
 <dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><a class="reference internal" href="qat.experimental.system_data.canonical.schema.html#qat.experimental.system_data.canonical.schema.OperationData" title="qat.experimental.system_data.canonical.schema.OperationData"><code class="xref py py-class docutils literal notranslate"><span class="pre">OperationData</span></code></a></span></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="qat.experimental.system_data.materialisers.operations.defaults.DefaultOperationBuilder.make_cz_operation">
+<span class="sig-name descname"><span class="pre">make_cz_operation</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">partner_qubit_id</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#qat.experimental.system_data.materialisers.operations.defaults.DefaultOperationBuilder.make_cz_operation" title="Link to this definition"></a></dt>
+<dd><p>Return the CZ gate between this qubit and its partner.</p>
+<p>Use this qubit’s CNOT when it drives the partner, even if the reverse coupling also
+exists. Otherwise use the partner’s CNOT, applying both Hadamards to this qubit.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><p><span class="target" id="qat.experimental.system_data.materialisers.operations.defaults.DefaultOperationBuilder.make_cz_operation.params.partner_qubit_id"></span><strong>partner_qubit_id</strong><a class="paramlink headerlink reference internal" href="#qat.experimental.system_data.materialisers.operations.defaults.DefaultOperationBuilder.make_cz_operation.params.partner_qubit_id">¶</a> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">str</span></code></span>) – Identifier of a coupled target or control qubit.</p>
+</dd>
+<dt class="field-even">Return type<span class="colon">:</span></dt>
+<dd class="field-even"><p><span class="sphinx_autodoc_typehints-type"><a class="reference internal" href="qat.experimental.system_data.canonical.schema.html#qat.experimental.system_data.canonical.schema.OperationData" title="qat.experimental.system_data.canonical.schema.OperationData"><code class="xref py py-class docutils literal notranslate"><span class="pre">OperationData</span></code></a></span></p>
+</dd>
+<dt class="field-odd">Returns<span class="colon">:</span></dt>
+<dd class="field-odd"><p>Public CZ gate owned by this qubit.</p>
 </dd>
 </dl>
 </dd></dl>
@@ -1035,8 +1055,8 @@ consistent qubit context.</p>
 <dt class="sig sig-object py" id="qat.experimental.system_data.materialisers.operations.defaults.DefaultOperationBuilder.make_two_qubit_operations">
 <span class="sig-name descname"><span class="pre">make_two_qubit_operations</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#qat.experimental.system_data.materialisers.operations.defaults.DefaultOperationBuilder.make_two_qubit_operations" title="Link to this definition"></a></dt>
 <dd><p>Return topology-derived two-qubit operations for this qubit.</p>
-<p>Includes ZX, ECR and CNOT for each of <code class="docutils literal notranslate"><span class="pre">coupled_qubit_ids</span></code>, and the ZX tones on
-this qubit’s modes for each of <code class="docutils literal notranslate"><span class="pre">control_qubit_ids</span></code>.</p>
+<p>Includes ZX, ECR and CNOT for each coupled target, ZX tones for each control, and
+one CZ for each partner.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Return type<span class="colon">:</span></dt>
 <dd class="field-odd"><p><span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">tuple</span></code>[<a class="reference internal" href="qat.experimental.system_data.canonical.schema.html#qat.experimental.system_data.canonical.schema.OperationData" title="qat.experimental.system_data.canonical.schema.OperationData"><code class="xref py py-class docutils literal notranslate"><span class="pre">OperationData</span></code></a>, <code class="xref py py-data docutils literal notranslate"><span class="pre">...</span></code>]</span></p>
@@ -1211,15 +1231,19 @@ The builder raises <code class="docutils literal notranslate"><span class="pre">
 <dl class="py function">
 <dt class="sig sig-object py" id="qat.experimental.system_data.materialisers.operations.defaults.make_cz_operation">
 <span class="sig-name descname"><span class="pre">make_cz_operation</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">target_qubit_id</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#qat.experimental.system_data.materialisers.operations.defaults.make_cz_operation" title="Link to this definition"></a></dt>
-<dd><p>Return a CZ (controlled-Z) gate placeholder.</p>
-<p>Not yet implemented in <a class="reference internal" href="qat.ir.instruction_builder.html#qat.ir.instruction_builder.QuantumInstructionBuilder" title="qat.ir.instruction_builder.QuantumInstructionBuilder"><code class="xref py py-class docutils literal notranslate"><span class="pre">QuantumInstructionBuilder</span></code></a>.
-The builder raises <code class="docutils literal notranslate"><span class="pre">NotImplementedError</span></code> for <code class="docutils literal notranslate"><span class="pre">cZ</span></code> operations.</p>
+<dd><p>Return a CZ gate owned by the control qubit.</p>
+<p>Apply Hadamard to the target, then CNOT, then Hadamard to the same target. The CNOT is
+resolved on the control qubit that owns this operation. This defines the gate sequence,
+not a pulse schedule.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Parameters<span class="colon">:</span></dt>
-<dd class="field-odd"><p><span class="target" id="qat.experimental.system_data.materialisers.operations.defaults.make_cz_operation.params.target_qubit_id"></span><strong>target_qubit_id</strong><a class="paramlink headerlink reference internal" href="#qat.experimental.system_data.materialisers.operations.defaults.make_cz_operation.params.target_qubit_id">¶</a> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">str</span></code></span>) – Identifier of the target qubit.</p>
+<dd class="field-odd"><p><span class="target" id="qat.experimental.system_data.materialisers.operations.defaults.make_cz_operation.params.target_qubit_id"></span><strong>target_qubit_id</strong><a class="paramlink headerlink reference internal" href="#qat.experimental.system_data.materialisers.operations.defaults.make_cz_operation.params.target_qubit_id">¶</a> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">str</span></code></span>) – Identifier of the CNOT target qubit.</p>
 </dd>
 <dt class="field-even">Return type<span class="colon">:</span></dt>
 <dd class="field-even"><p><span class="sphinx_autodoc_typehints-type"><a class="reference internal" href="qat.experimental.system_data.canonical.schema.html#qat.experimental.system_data.canonical.schema.OperationData" title="qat.experimental.system_data.canonical.schema.OperationData"><code class="xref py py-class docutils literal notranslate"><span class="pre">OperationData</span></code></a></span></p>
+</dd>
+<dt class="field-odd">Returns<span class="colon">:</span></dt>
+<dd class="field-odd"><p>Public CZ gate with one unconditional variant.</p>
 </dd>
 </dl>
 </dd></dl>
@@ -1251,9 +1275,10 @@ ddrop_reset calibration payload. Omit when no delay is calibrated.</p>
 <dd class="field-odd"><ul class="simple">
 <li><p><span class="target" id="qat.experimental.system_data.materialisers.operations.defaults.make_default_operations.params.qubit_id"></span><strong>qubit_id</strong><a class="paramlink headerlink reference internal" href="#qat.experimental.system_data.materialisers.operations.defaults.make_default_operations.params.qubit_id">¶</a> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">str</span></code></span>) – Identifier of the qubit that will own these operations.</p></li>
 <li><p><span class="target" id="qat.experimental.system_data.materialisers.operations.defaults.make_default_operations.params.coupled_qubit_ids"></span><strong>coupled_qubit_ids</strong><a class="paramlink headerlink reference internal" href="#qat.experimental.system_data.materialisers.operations.defaults.make_default_operations.params.coupled_qubit_ids">¶</a> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">tuple</span></code>[<code class="xref py py-class docutils literal notranslate"><span class="pre">str</span></code>, <code class="xref py py-data docutils literal notranslate"><span class="pre">...</span></code>]</span>) – Identifiers of qubits this qubit drives as the control
-qubit (e.g. <code class="docutils literal notranslate"><span class="pre">(&quot;q1&quot;,</span> <span class="pre">&quot;q2&quot;)</span></code>). Generates ZX, ECR, and CNOT for each.</p></li>
+qubit (e.g. <code class="docutils literal notranslate"><span class="pre">(&quot;q1&quot;,</span> <span class="pre">&quot;q2&quot;)</span></code>). Generates ZX, ECR, CNOT and CZ for each.</p></li>
 <li><p><span class="target" id="qat.experimental.system_data.materialisers.operations.defaults.make_default_operations.params.control_qubit_ids"></span><strong>control_qubit_ids</strong><a class="paramlink headerlink reference internal" href="#qat.experimental.system_data.materialisers.operations.defaults.make_default_operations.params.control_qubit_ids">¶</a> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">tuple</span></code>[<code class="xref py py-class docutils literal notranslate"><span class="pre">str</span></code>, <code class="xref py py-data docutils literal notranslate"><span class="pre">...</span></code>]</span>) – Identifiers of qubits that drive this qubit (i.e. this
-qubit is the target). Generates the ZX tones for each.</p></li>
+qubit is the target). Generates ZX tones and a CZ for each, without duplicating
+CZ for partners that this qubit also drives.</p></li>
 <li><p><span class="target" id="qat.experimental.system_data.materialisers.operations.defaults.make_default_operations.params.has_x_pi"></span><strong>has_x_pi</strong><a class="paramlink headerlink reference internal" href="#qat.experimental.system_data.materialisers.operations.defaults.make_default_operations.params.has_x_pi">¶</a> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">bool</span></code></span>) – Whether the qubit plays X(π) as one calibrated <code class="docutils literal notranslate"><span class="pre">x_pi</span></code> pulse.
 Controls inclusion of <code class="docutils literal notranslate"><span class="pre">x_pi</span></code>, and whether <code class="docutils literal notranslate"><span class="pre">x</span></code> and <code class="docutils literal notranslate"><span class="pre">ecr_&lt;t&gt;</span></code> play it or two
 <code class="docutils literal notranslate"><span class="pre">x_pi_2</span></code>.</p></li>
