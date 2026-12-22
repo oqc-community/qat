@@ -19,15 +19,41 @@ outputs:
 runs:
   using: composite
   steps:
-    - name: Install Pipx
+    - name: Install pipx on Linux
+      if: runner.os == 'Linux'
       shell: bash
       run: |
-        sudo apt update && sudo apt install pipx -y
+        if ! command -v pipx >/dev/null; then
+          sudo apt-get update
+          sudo apt-get install -y pipx
+        fi
+
+    - name: Install pipx on macOS
+      if: runner.os == 'macOS'
+      shell: bash
+      run: |
+        if ! command -v pipx >/dev/null; then
+          brew install pipx
+        fi
+
+    - name: Install pipx on Windows
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        if (-not (Get-Command pipx -ErrorAction SilentlyContinue)) {
+          python -m pip install --user --ignore-installed pipx
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $scripts = python -c "import sysconfig; print(sysconfig.get_path('scripts', 'nt_user'))"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Add-Content -Path $env:GITHUB_PATH -Value $scripts
+        }
 
     - name: Install Poetry
       shell: bash
       run: |
         pipx install poetry==2.1.4
+        pipx_bin_dir=$(pipx environment --value PIPX_BIN_DIR)
+        printf '%s\n' "$pipx_bin_dir" >> "$GITHUB_PATH"
 
     - name: Set up Python 3.x
       id: setup-python
